@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f1ea">
+<title>무드디렉터</title>
+<style>
+:root{--bg:#f6f1ea;--card:#fffdfa;--ink:#2a2420;--sub:#7a6e64;--line:#e8dfd3;--accent:#b5562f;--accent-ink:#fff;--soft:#f0e6d8;--ok:#4d7a5a}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1815;--card:#26221e;--ink:#f3ece3;--sub:#a89b8d;--line:#3a342d;--accent:#e08a5f;--accent-ink:#1b1815;--soft:#2f2923;--ok:#8cc29b}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:Pretendard,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;line-height:1.5}
+body{min-height:100dvh}
+#app{max-width:480px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px max(28px,env(safe-area-inset-bottom))}
+h1{font-size:26px;letter-spacing:-.02em;margin:8px 0 4px}
+h2{font-size:18px;margin:0 0 10px;letter-spacing:-.01em}
+p{margin:0}
+.sub{color:var(--sub);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin:14px 0}
+button,.btn{text-decoration:none;font:inherit;font-weight:600;border:0;border-radius:16px;padding:15px 18px;width:100%;background:var(--accent);color:var(--accent-ink);cursor:pointer;display:block;text-align:center}
+button.ghost{background:var(--soft);color:var(--ink)}
+button:disabled{opacity:.5}
+input[type=text]{font:inherit;width:100%;padding:14px 16px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+input[type=file]{display:none}
+.row{display:flex;gap:10px;align-items:center}
+.streak{display:flex;align-items:center;gap:14px}
+.flame{font-size:34px}
+.big{font-size:30px;font-weight:700;letter-spacing:-.02em}
+.thumbs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:12px 0}
+.thumbs img{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:12px}
+.hero{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:20px;display:block;background:var(--soft)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.grid img{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:10px;background:var(--soft)}
+.tag{display:inline-block;font-size:12px;font-weight:600;color:var(--accent);background:var(--soft);padding:4px 10px;border-radius:99px;margin-bottom:8px}
+.good{display:flex;gap:10px;margin:8px 0}
+.good b{color:var(--ok)}
+.fix{background:var(--soft);border-radius:14px;padding:12px 14px;margin-top:12px}
+.spin{width:44px;height:44px;border-radius:50%;border:4px solid var(--soft);border-top-color:var(--accent);animation:r 1s linear infinite;margin:30px auto 16px}
+@keyframes r{to{transform:rotate(360deg)}}
+.center{text-align:center}
+.err{color:#c0392b;font-size:14px;margin-top:8px}
+.nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.link{background:none;color:var(--sub);width:auto;padding:6px 0;font-weight:500;font-size:14px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+const $app = document.getElementById("app");
+const store = {
+  get(k){ try { return localStorage.getItem(k); } catch(e){ return null; } },
+  set(k,v){ try { localStorage.setItem(k,v); } catch(e){} },
+  del(k){ try { localStorage.removeItem(k); } catch(e){} }
+};
+let token = store.get("md_token");
+let me = null;
+let picked = [];
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const api = async (path, opts = {}) => {
+  const headers = Object.assign({}, opts.headers || {});
+  if (token) headers.Authorization = "Bearer " + token;
+  const r = await fetch(path, Object.assign({}, opts, { headers }));
+  if (r.status === 401 && path !== "/v1/auth/login") { logout(); throw new Error("login"); }
+  return r;
+};
+const photoUrl = async url => {
+  const r = await api(url);
+  return r.ok ? URL.createObjectURL(await r.blob()) : "";
+};
+function logout(){ token = null; me = null; store.del("md_token"); renderLogin(); }
+
+function renderLogin(msg = ""){
+  $app.innerHTML = `
+    <div style="padding-top:12vh">
+      <h1>무드디렉터</h1>
+      <p class="sub">사진만 보내세요. 고르고, 보정하고, 다음 컷까지 알려드려요.</p>
+      <div class="card">
+        <h2>시작하기</h2>
+        <input id="nick" type="text" maxlength="40" placeholder="닉네임" autocomplete="nickname">
+        <div style="height:12px"></div>
+        <button id="go">시작하기</button>
+        <p class="err" id="err">${esc(msg)}</p>
+        <p class="sub" style="margin-top:10px">카카오 로그인은 곧 연결돼요. 지금은 테스트용 시작입니다.</p>
+      </div>
+    </div>`;
+  document.getElementById("go").onclick = async () => {
+    const nick = document.getElementById("nick").value.trim() || "새 친구";
+    const fd = new FormData();
+    fd.append("provider", "dev"); fd.append("token", nick.toLowerCase()); fd.append("nickname", nick);
+    const r = await fetch("/v1/auth/login", { method: "POST", body: fd });
+    if (!r.ok) { document.getElementById("err").textContent = r.status === 429 ? "잠시 후 다시 시도해 주세요." : "지금은 시작할 수 없어요. 잠시 뒤에 다시 해볼까요?"; return; }
+    const j = await r.json(); token = j.access_token; store.set("md_token", token);
+    renderHome();
+  };
+}
+
+async function renderHome(){
+  $app.innerHTML = `<div class="center"><div class="spin"></div></div>`;
+  let list;
+  try {
+    me = await (await api("/v1/me")).json();
+    list = await (await api("/v1/me/checkins")).json();
+  } catch(e){ if (e.message !== "login") $app.innerHTML = `<div class="card">잠깐 연결이 불안정해요. <button onclick="renderHome()">다시 불러오기</button></div>`; return; }
+  const s = me.streak;
+  const streakLine = s.current > 0
+    ? `<div class="big">${s.current}일 연속</div><p class="sub">${s.done_today ? "오늘 사진도 올렸어요" : "오늘 사진을 보내면 이어져요"}</p>`
+    : `<div class="big">오늘이 1일째</div><p class="sub">첫 사진을 보내면 시작돼요</p>`;
+  const done = list.checkins.filter(c => c.photo_url);
+  $app.innerHTML = `
+    <div class="nav"><div><h1>${esc(me.nickname)}님, 안녕하세요</h1></div><button class="link" id="out">로그아웃</button></div>
+    <div class="card streak"><div class="flame">🔥</div><div>${streakLine}</div></div>
+    <button id="new">오늘 사진 보내기</button>
+    <div class="card"><h2>이렇게 보내보세요</h2>
+      <p class="sub">같은 포즈로 3~5장 찍어서 한 번에 보내면, 제일 잘 나온 컷을 골라 보정해드려요. 고르는 건 저희가 할게요.</p></div>
+    <h2 style="margin-top:22px">내 피드</h2>
+    ${done.length ? `<div class="grid" id="grid"></div>` : `<div class="card center"><p class="sub">아직 올린 사진이 없어요. 첫 사진이 여기에 모여요.</p></div>`}`;
+  document.getElementById("out").onclick = logout;
+  document.getElementById("new").onclick = renderPick;
+  const g = document.getElementById("grid");
+  if (g) for (const c of done) {
+    const img = document.createElement("img"); img.alt = "내 사진"; img.onclick = () => renderResult(c, img.src);
+    g.appendChild(img); photoUrl(c.photo_url).then(u => img.src = u);
+  }
+}
+
+function renderPick(){
+  $app.innerHTML = `
+    <div class="nav"><button class="link" id="back">← 뒤로</button></div>
+    <h1>오늘 사진</h1>
+    <p class="sub">같은 포즈로 여러 장 골라주세요 (최대 8장)</p>
+    <label class="btn ghost" style="margin:16px 0" for="files">사진 고르기 / 찍기</label>
+    <input id="files" type="file" accept="image/*" multiple>
+    <div class="thumbs" id="thumbs"></div>
+    <input id="goal" type="text" maxlength="300" placeholder="오늘의 한 줄 (선택) 예: 출근룩, 카페 데이트">
+    <div style="height:12px"></div>
+    <button id="send" disabled>보내기</button>
+    <p class="err" id="err"></p>`;
+  picked = [];
+  document.getElementById("back").onclick = renderHome;
+  const send = document.getElementById("send");
+  document.getElementById("files").onchange = e => {
+    picked = Array.from(e.target.files).slice(0, 8);
+    const t = document.getElementById("thumbs"); t.innerHTML = "";
+    picked.forEach(f => { const i = document.createElement("img"); i.src = URL.createObjectURL(f); i.alt = ""; t.appendChild(i); });
+    send.disabled = picked.length === 0;
+    send.textContent = picked.length ? `${picked.length}장 보내기` : "보내기";
+  };
+  send.onclick = async () => {
+    const fd = new FormData(); picked.forEach(f => fd.append("files", f));
+    fd.append("goal", document.getElementById("goal").value.trim());
+    renderWorking();
+    try {
+      const r = await api("/v1/me/checkins", { method: "POST", body: fd });
+      if (r.status === 429) { renderPickError("오늘은 여기까지예요. 내일 다시 만나요."); return; }
+      if (!r.ok) { renderPickError(r.status === 413 ? "사진 용량이 커요. 장수를 줄여서 다시 보내볼까요?" : "사진을 읽지 못했어요. 다른 사진으로 다시 해볼까요?"); return; }
+      const c = await r.json();
+      const src = c.photo_url ? await photoUrl(c.photo_url) : "";
+      renderResult(c, src);
+    } catch(e){ if (e.message !== "login") renderPickError("연결이 불안정해요. 다시 보내볼까요?"); }
+  };
+}
+function renderPickError(m){ renderPick(); document.getElementById("err").textContent = m; }
+
+function renderWorking(){
+  const steps = ["제일 잘 나온 컷을 고르고 있어요", "색과 밝기를 다듬고 있어요", "오늘의 한마디를 준비하고 있어요"];
+  $app.innerHTML = `<div class="center" style="padding-top:18vh"><div class="spin"></div><h2 id="step">${steps[0]}</h2><p class="sub">잠깐만 기다려 주세요</p></div>`;
+  let i = 0; const t = setInterval(() => { const el = document.getElementById("step"); if (!el) return clearInterval(t); i = Math.min(i + 1, steps.length - 1); el.textContent = steps[i]; }, 4500);
+}
+
+function feedbackCard(c){
+  const f = c.feedback;
+  if (!f) return `<div class="card"><span class="tag">오늘의 한마디</span><p>피드백이 조금 늦어지고 있어요. 사진은 먼저 저장해 두었어요.</p></div>`;
+  return `<div class="card"><span class="tag">오늘의 한마디</span><h2>${esc(f.headline)}</h2>
+    ${f.good.map(g => `<div class="good"><b>✓</b><span>${esc(g)}</span></div>`).join("")}
+    <div class="fix"><b>다음엔</b> ${esc(f.fix)}</div>
+    <p class="sub" style="margin-top:12px">내일 제안 · ${esc(f.next_shot)}</p></div>`;
+}
+
+function renderResult(c, src){
+  if (c.verdict !== "ok") {
+    $app.innerHTML = `<div class="nav"><button class="link" id="back">← 홈</button></div>
+      <div class="card center" style="margin-top:8vh"><h2>한 장만 더 부탁해요</h2><p>${esc(c.message)}</p></div>
+      <button id="again">다시 찍어서 보내기</button>`;
+    document.getElementById("back").onclick = renderHome; document.getElementById("again").onclick = renderPick; return;
+  }
+  const s = c.streak;
+  $app.innerHTML = `<div class="nav"><button class="link" id="back">← 홈</button></div>
+    <img class="hero" alt="보정된 사진" src="${src}">
+    <div class="card"><p>${esc(c.message || "이 컷으로 올려도 돼요. 보정까지 끝냈어요.")}</p>${s ? `<p class="sub" style="margin-top:6px">🔥 ${s.current}일 연속</p>` : ""}</div>
+    <a class="btn" id="save" href="${src}" download="moodirector.jpg">사진 저장하기</a>
+    <div style="height:4px"></div>
+    ${feedbackCard(c)}
+    <button class="ghost" id="home">홈으로</button>`;
+  document.getElementById("back").onclick = renderHome; document.getElementById("home").onclick = renderHome;
+}
+
+if (token) renderHome(); else renderLogin();
+</script>
+</body>
+</html>

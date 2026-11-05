@@ -1,0 +1,12 @@
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+numpy>=1.26
+opencv-python-headless>=4.9
+pillow>=10.3
+scikit-image>=0.22
+ai-edge-litert>=1.0
+sqlalchemy>=2.0
+pyjwt>=2.8
+httpx>=0.27
+anthropic>=0.40

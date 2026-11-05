@@ -1,0 +1,305 @@
+"""Mood Director API (phase-1 slice): photo in, feed-ready photo out.
+
+Run:  uvicorn app.main:app --reload   (from backend/)
+In production this endpoint becomes a Celery task fed by a presigned-URL upload; the
+synchronous form here is for the MVP prototype and for tests.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+from typing import List
+
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response
+from sqlalchemy import select
+
+from .carousel import build_carousel
+from . import auth
+from .checkins import run_checkin, streak
+from .ratelimit import RateLimiter
+from .retention import delete_account
+from .db import Checkin, Feedback, Photo, User, make_session_factory
+from .storage import LocalStorage
+from .feedback import get_feedback
+from .retouch import PRESETS, retouch
+from .selection import FACE_RATIO, pick_best
+
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_SHOTS = 8
+MAX_CAROUSEL_INPUT = 20
+MAX_TOTAL_BYTES = 40 * 1024 * 1024
+ALLOWED_TYPES = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}
+
+app = FastAPI(title="Mood Director API", version="0.1.0")
+SessionLocal = make_session_factory()
+# Limits protect the paid vision-model calls and the login endpoint.
+login_limiter = RateLimiter(10, 60)                 # per client address, per minute
+checkin_limiter = RateLimiter(20, 24 * 3600)        # per user, per day (retakes count)
+paid_limiter = RateLimiter(40, 24 * 3600)           # per user, per day: stateless pick/retouch/carousel/feedback
+storage = LocalStorage()
+
+
+def current_user_id(authorization: str = Header(default="")) -> str:
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(status_code=401, detail="login required")
+    try:
+        return auth.decode_token(token)
+    except auth.AuthError as exc:
+        raise HTTPException(status_code=401, detail="login required") from exc
+
+
+def paid_user(uid: str = Depends(current_user_id)) -> str:
+    paid_limiter.check(uid)
+    return uid
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"),
+                        headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"status": "ok", "presets": sorted(PRESETS)}
+
+
+@app.post("/v1/retouch", dependencies=[Depends(paid_user)])
+async def retouch_photo(
+    file: UploadFile = File(...),
+    preset: str = Form("clean"),
+    crop: bool = Form(True),
+) -> Response:
+    if preset not in PRESETS:
+        raise HTTPException(status_code=422, detail=f"unknown preset '{preset}', use one of {sorted(PRESETS)}")
+    if file.content_type not in ALLOWED_TYPES:
+        raise HTTPException(status_code=415, detail="unsupported file type, send a JPEG/PNG/WebP photo")
+
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="photo is larger than 15MB")
+    if not data:
+        raise HTTPException(status_code=422, detail="empty file")
+
+    try:
+        out, report = retouch(data, preset=preset, crop=crop)
+    except Exception as exc:  # corrupt / non-decodable image
+        raise HTTPException(status_code=422, detail="could not read this image") from exc
+
+    return Response(
+        content=out,
+        media_type="image/jpeg",
+        headers={"X-Retouch-Report": json.dumps(report.as_dict(), ensure_ascii=True, separators=(",", ":"))},
+    )
+
+
+@app.post("/v1/pick", dependencies=[Depends(paid_user)])
+async def pick_photo(
+    files: List[UploadFile] = File(...),
+    shot_type: str = Form("any"),
+    preset: str = Form("clean"),
+) -> dict:
+    """Several takes of one pose in, one finished photo out (or one concrete retake request)."""
+    if preset not in PRESETS:
+        raise HTTPException(status_code=422, detail=f"unknown preset '{preset}', use one of {sorted(PRESETS)}")
+    if shot_type not in FACE_RATIO:
+        raise HTTPException(status_code=422, detail=f"unknown shot_type '{shot_type}', use one of {sorted(FACE_RATIO)}")
+    if not 1 <= len(files) <= MAX_SHOTS:
+        raise HTTPException(status_code=422, detail=f"send between 1 and {MAX_SHOTS} photos")
+
+    shots, total = [], 0
+    for f in files:
+        if f.content_type not in ALLOWED_TYPES:
+            raise HTTPException(status_code=415, detail="unsupported file type, send JPEG/PNG/WebP photos")
+        data = await f.read(MAX_UPLOAD_BYTES + 1)
+        total += len(data)
+        if len(data) > MAX_UPLOAD_BYTES or total > MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="photos are too large")
+        if not data:
+            raise HTTPException(status_code=422, detail="empty file")
+        shots.append(data)
+
+    try:
+        result = pick_best(shots, shot_type)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="could not read one of the images") from exc
+
+    body = result.as_dict()
+    body["photo_jpeg_b64"] = None
+    if result.verdict == "ok":
+        out, report = retouch(shots[result.best_index], preset=preset)
+        body["photo_jpeg_b64"] = base64.b64encode(out).decode("ascii")
+        body["retouch"] = report.as_dict()
+    return body
+
+
+@app.post("/v1/carousel", dependencies=[Depends(paid_user)])
+async def carousel(
+    files: List[UploadFile] = File(...),
+    shot_type: str = Form("any"),
+    preset: str = Form("clean"),
+    max_slides: int = Form(10),
+) -> dict:
+    """Many photos in, an ordered and consistently graded carousel out (cover first)."""
+    if preset not in PRESETS:
+        raise HTTPException(status_code=422, detail=f"unknown preset '{preset}', use one of {sorted(PRESETS)}")
+    if shot_type not in FACE_RATIO:
+        raise HTTPException(status_code=422, detail=f"unknown shot_type '{shot_type}', use one of {sorted(FACE_RATIO)}")
+    if not 1 <= len(files) <= MAX_CAROUSEL_INPUT or not 1 <= max_slides <= 10:
+        raise HTTPException(status_code=422, detail=f"send between 1 and {MAX_CAROUSEL_INPUT} photos, max_slides 1-10")
+    shots, total = [], 0
+    for f in files:
+        if f.content_type not in ALLOWED_TYPES:
+            raise HTTPException(status_code=415, detail="unsupported file type, send JPEG/PNG/WebP photos")
+        data = await f.read(MAX_UPLOAD_BYTES + 1)
+        total += len(data)
+        if len(data) > MAX_UPLOAD_BYTES or total > 3 * MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="photos are too large")
+        if not data:
+            raise HTTPException(status_code=422, detail="empty file")
+        shots.append(data)
+    try:
+        plan, photos = build_carousel(shots, preset=preset, shot_type=shot_type, max_slides=max_slides)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="could not read one of the images") from exc
+    body = plan.as_dict()
+    body["verdict"] = "ok" if plan.slides else "retake"
+    body["message"] = ("캐러셀을 만들었어요. 첫 장이 표지예요." if plan.slides
+                       else "쓸 수 있는 컷이 없어요. 흔들리지 않게 몇 장 더 찍어볼까요?")
+    body["photos_jpeg_b64"] = [base64.b64encode(p).decode("ascii") for p in photos]
+    return body
+
+
+@app.post("/v1/feedback", dependencies=[Depends(paid_user)])
+async def feedback(file: UploadFile = File(...), context: str = Form("")) -> dict:
+    """Today's photo in, one short coaching card out (2 specific praises, 1 fix, 1 idea for tomorrow)."""
+    if file.content_type not in ALLOWED_TYPES:
+        raise HTTPException(status_code=415, detail="unsupported file type, send JPEG/PNG/WebP photos")
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if not data or len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=422 if not data else 413, detail="empty or too large")
+    if len(context) > 300:
+        raise HTTPException(status_code=422, detail="context is too long")
+    try:
+        fb = get_feedback(data, context or None)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="could not read the image") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="feedback is unavailable right now, try again") from exc
+    return fb.as_dict()
+
+
+# ----------------------------------------------------------------------------- auth, me, check-ins
+@app.post("/v1/auth/login")
+def login(request: Request, provider: str = Form(...), token: str = Form(...), nickname: str = Form(""),
+          preset: str = Form("clean")) -> dict:
+    """Exchange a Kakao/Apple token for our access token. First login creates the account."""
+    login_limiter.check(request.client.host if request.client else "unknown")
+    verify = auth.VERIFIERS.get(provider)
+    if verify is None or preset not in PRESETS:
+        raise HTTPException(status_code=422, detail="unknown provider or preset")
+    try:
+        sub = verify(token)
+    except auth.AuthError as exc:
+        raise HTTPException(status_code=401, detail="login failed") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="login is unavailable right now, try again") from exc
+    with SessionLocal() as s:
+        u = s.scalar(select(User).where(User.provider == provider, User.provider_sub == sub))
+        created = u is None
+        if created:
+            name = nickname.strip()[:40] or "새 친구"
+            u = User(nickname=name, preset=preset, provider=provider, provider_sub=sub)
+            s.add(u)
+            s.commit()
+        try:
+            access = auth.create_token(u.id)
+        except auth.AuthError as exc:
+            raise HTTPException(status_code=503, detail="login is unavailable right now") from exc
+        return {"access_token": access, "token_type": "bearer", "user": {"id": u.id, "nickname": u.nickname,
+                "preset": u.preset}, "created": created}
+
+
+def _me(s, uid: str) -> User:
+    u = s.get(User, uid)
+    if u is None:
+        raise HTTPException(status_code=401, detail="login required")      # token outlived the account
+    return u
+
+
+@app.get("/v1/me")
+def me(uid: str = Depends(current_user_id)) -> dict:
+    with SessionLocal() as s:
+        u = _me(s, uid)
+        return {"id": u.id, "nickname": u.nickname, "preset": u.preset, "streak": streak(s, uid)}
+
+
+@app.delete("/v1/me", status_code=204)
+def delete_me(uid: str = Depends(current_user_id)) -> Response:
+    """Delete the account and every photo we hold."""
+    with SessionLocal() as s:
+        delete_account(s, storage, _me(s, uid))
+    return Response(status_code=204)
+
+
+def _checkin_body(ck: Checkin) -> dict:
+    final = next((p for p in ck.photos if p.kind == "final"), None)
+    return {
+        "id": ck.id, "date": ck.local_date.isoformat(), "goal": ck.goal, "verdict": ck.verdict,
+        "retake_reason": ck.retake_reason, "message": (ck.selection or {}).get("message"),
+        "feedback": ck.feedback.content if ck.feedback and ck.feedback.status == "ok" else None,
+        "feedback_status": ck.feedback.status if ck.feedback else None,
+        "photo_url": f"/v1/photos/{final.id}" if final else None,
+    }
+
+
+@app.post("/v1/me/checkins", status_code=201)
+async def create_checkin(files: List[UploadFile] = File(...), goal: str = Form(""),
+                         shot_type: str = Form("any"), uid: str = Depends(current_user_id)) -> dict:
+    if shot_type not in FACE_RATIO:
+        raise HTTPException(status_code=422, detail=f"unknown shot_type '{shot_type}', use one of {sorted(FACE_RATIO)}")
+    if not 1 <= len(files) <= MAX_SHOTS or len(goal) > 300:
+        raise HTTPException(status_code=422, detail=f"send between 1 and {MAX_SHOTS} photos, goal up to 300 characters")
+    shots, total = [], 0
+    for f in files:
+        if f.content_type not in ALLOWED_TYPES:
+            raise HTTPException(status_code=415, detail="unsupported file type, send JPEG/PNG/WebP photos")
+        data = await f.read(MAX_UPLOAD_BYTES + 1)
+        total += len(data)
+        if len(data) > MAX_UPLOAD_BYTES or total > MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="photos are too large")
+        if not data:
+            raise HTTPException(status_code=422, detail="empty file")
+        shots.append(data)
+    checkin_limiter.check(uid)
+    with SessionLocal() as s:
+        user = _me(s, uid)
+        try:
+            ck = run_checkin(s, storage, user, shots, goal, shot_type)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="could not read one of the images") from exc
+        body = _checkin_body(ck)
+        body["streak"] = streak(s, uid)
+        return body
+
+
+@app.get("/v1/me/checkins")
+def list_checkins(limit: int = 30, uid: str = Depends(current_user_id)) -> dict:
+    with SessionLocal() as s:
+        _me(s, uid)
+        rows = s.scalars(select(Checkin).where(Checkin.user_id == uid)
+                         .order_by(Checkin.created_at.desc()).limit(max(1, min(limit, 100)))).all()
+        return {"checkins": [_checkin_body(c) for c in rows], "streak": streak(s, uid)}
+
+
+@app.get("/v1/photos/{photo_id}")
+def get_photo(photo_id: str, uid: str = Depends(current_user_id)) -> Response:
+    with SessionLocal() as s:
+        p = s.get(Photo, photo_id)
+        # someone else's photo looks exactly like a missing one
+        if p is None or p.kind != "final" or p.checkin.user_id != uid:
+            raise HTTPException(status_code=404, detail="photo not found")
+        return Response(content=storage.get(p.storage_key), media_type="image/jpeg")

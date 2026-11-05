@@ -1,0 +1,85 @@
+"""Database models. SQLite for the prototype; set DATABASE_URL to a Postgres URL in production."""
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import date, datetime, timezone
+
+from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, create_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
+
+
+def _id() -> str:
+    return uuid.uuid4().hex
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (UniqueConstraint("provider", "provider_sub"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    nickname: Mapped[str] = mapped_column(String(40))
+    preset: Mapped[str] = mapped_column(String(20), default="clean")
+    provider: Mapped[str | None] = mapped_column(String(20), nullable=True)     # kakao | apple | dev
+    provider_sub: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    checkins: Mapped[list["Checkin"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+
+class Checkin(Base):
+    """One daily check-in: the photos she sent, what we decided, what we returned."""
+    __tablename__ = "checkins"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    local_date: Mapped[date] = mapped_column(Date, index=True)          # her calendar day (Asia/Seoul)
+    goal: Mapped[str] = mapped_column(String(300), default="")
+    verdict: Mapped[str] = mapped_column(String(10))                    # ok | retake
+    retake_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    best_index: Mapped[int] = mapped_column(Integer, default=0)
+    selection: Mapped[dict] = mapped_column(JSON, default=dict)         # per-shot scores, internal only
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    user: Mapped[User] = relationship(back_populates="checkins")
+    photos: Mapped[list["Photo"]] = relationship(back_populates="checkin", cascade="all, delete-orphan")
+    feedback: Mapped["Feedback | None"] = relationship(back_populates="checkin", uselist=False,
+                                                       cascade="all, delete-orphan")
+
+
+class Photo(Base):
+    __tablename__ = "photos"
+    __table_args__ = (UniqueConstraint("checkin_id", "kind", "idx"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    checkin_id: Mapped[str] = mapped_column(ForeignKey("checkins.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))                       # original | final
+    idx: Mapped[int] = mapped_column(Integer)
+    storage_key: Mapped[str] = mapped_column(String(200))
+    sha256: Mapped[str] = mapped_column(String(64))
+    size: Mapped[int] = mapped_column(Integer)
+    checkin: Mapped[Checkin] = relationship(back_populates="photos")
+
+
+class Feedback(Base):
+    __tablename__ = "feedbacks"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    checkin_id: Mapped[str] = mapped_column(ForeignKey("checkins.id", ondelete="CASCADE"), unique=True)
+    status: Mapped[str] = mapped_column(String(10))                     # ok | failed
+    content: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    checkin: Mapped[Checkin] = relationship(back_populates="feedback")
+
+
+def make_session_factory(url: str | None = None) -> sessionmaker:
+    url = url or os.environ.get("DATABASE_URL", "sqlite:///moodirector.db")
+    kw = {"connect_args": {"check_same_thread": False}} if url.startswith("sqlite") else {}
+    if url in ("sqlite://", "sqlite:///:memory:"):
+        from sqlalchemy.pool import StaticPool
+        kw["poolclass"] = StaticPool
+    engine = create_engine(url, **kw)
+    Base.metadata.create_all(engine)
+    return sessionmaker(engine, expire_on_commit=False, class_=Session)

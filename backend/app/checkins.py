@@ -1,0 +1,67 @@
+"""The daily check-in flow: photos in -> pick + retouch -> feedback -> stored, plus streak.
+
+Kept free of FastAPI so it can be tested directly and moved into a worker later.
+"""
+from __future__ import annotations
+
+import hashlib
+from datetime import date, datetime, timedelta
+from typing import Callable, Optional
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .db import Checkin, Feedback, Photo, User
+from .feedback import get_feedback
+from .retouch import retouch
+from .selection import pick_best
+
+KST = ZoneInfo("Asia/Seoul")
+
+
+def today_kst(now: Optional[datetime] = None) -> date:
+    return (now or datetime.now(KST)).astimezone(KST).date()
+
+
+def _store(session, storage, checkin_id: str, kind: str, idx: int, data: bytes) -> None:
+    key = f"{checkin_id}/{kind}{idx}.jpg"
+    storage.put(key, data)
+    session.add(Photo(checkin_id=checkin_id, kind=kind, idx=idx, storage_key=key,
+                      sha256=hashlib.sha256(data).hexdigest(), size=len(data)))
+
+
+def run_checkin(session: Session, storage, user: User, shots: list, goal: str = "",
+                shot_type: str = "any", now: Optional[datetime] = None,
+                feedback_fn: Callable = get_feedback) -> Checkin:
+    result = pick_best(shots, shot_type)
+    ck = Checkin(user_id=user.id, local_date=today_kst(now), goal=goal, verdict=result.verdict,
+                 retake_reason=result.retake_reason, best_index=result.best_index,
+                 selection=result.as_dict())
+    session.add(ck)
+    session.flush()
+    for i, data in enumerate(shots):
+        _store(session, storage, ck.id, "original", i, data)
+    if result.verdict == "ok":
+        final, _ = retouch(shots[result.best_index], preset=user.preset)
+        _store(session, storage, ck.id, "final", 0, final)
+        try:                                     # feedback must never block the photo she came for
+            fb = feedback_fn(final, goal or None)
+            session.add(Feedback(checkin_id=ck.id, status="ok", content=fb.as_dict()))
+        except Exception:
+            session.add(Feedback(checkin_id=ck.id, status="failed", content={}))
+    session.commit()
+    return ck
+
+
+def streak(session: Session, user_id: str, today: Optional[date] = None) -> dict:
+    """Consecutive days with at least one successful check-in. Today not done yet doesn't break yesterday's streak."""
+    today = today or today_kst()
+    days = set(session.scalars(select(Checkin.local_date).where(
+        Checkin.user_id == user_id, Checkin.verdict == "ok")))
+    cur = today if today in days else today - timedelta(days=1)
+    n = 0
+    while cur in days:
+        n += 1
+        cur -= timedelta(days=1)
+    return {"current": n, "done_today": today in days, "total_days": len(days)}
