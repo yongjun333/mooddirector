@@ -413,6 +413,64 @@ def apply_preset(rgb: np.ndarray, p: Preset, face: Optional[tuple]) -> np.ndarra
     return _from_lab(lab)
 
 
+def neutralize_shadows(rgb: np.ndarray, mask: Optional[np.ndarray] = None) -> np.ndarray:
+    """Dark hair, shirts and shadows keep a neutral colour: lifting darks (gamma, grade) amplifies whatever tint
+    the sensor left there, which is how black hair ends up blue. Pull chroma toward neutral below L~32."""
+    lab = _to_lab(rgb)
+    l = lab[..., 0]
+    t = np.clip((34.0 - l) / 20.0, 0.0, 1.0)
+    w = t * t * (3 - 2 * t)                       # smoothstep: 0 above L34, 1 below L14
+    if mask is not None:
+        w = w * (1.0 - np.clip(mask, 0.0, 1.0))   # never touch the face itself
+    k = 1.0 - 0.65 * w
+    lab[..., 1] *= k
+    lab[..., 2] *= k
+    return _from_lab(lab)
+
+
+def even_neck(rgb: np.ndarray, face: Optional[tuple]) -> np.ndarray:
+    """Neck skin sits in shadow and looks dull or dirty next to the face. Lift it part of the way toward the face
+    tone and smooth the blotches, inside a soft region under the jaw limited to skin-coloured pixels."""
+    if face is None:
+        return rgb
+    h, w = rgb.shape[:2]
+    x, y, fw, fh = [float(v) for v in face[:4]]
+    if fw < 80:
+        return rgb
+    cx, top, bot = x + fw / 2, y + fh * 0.92, min(h, y + fh * 1.75)
+    if bot - top < 20:
+        return rgb
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    ex = np.clip(1.0 - np.abs(xs - cx) / (fw * 0.42), 0.0, 1.0)
+    ey = np.clip((ys - top) / (fh * 0.12), 0.0, 1.0) * np.clip((bot - ys) / (fh * 0.25), 0.0, 1.0)
+    region = ex * ey
+    if float(region.max()) <= 0:
+        return rgb
+    u8 = np.clip(rgb * 255, 0, 255).astype(np.uint8)
+    ycc = cv2.cvtColor(u8, cv2.COLOR_RGB2YCrCb)
+    cr, cb = ycc[..., 1], ycc[..., 2]
+    skin = ((cr >= 128) & (cr <= 180) & (cb >= 72) & (cb <= 130) & (ycc[..., 0] > 35)).astype(np.float32)
+    m = cv2.GaussianBlur(region * skin, (0, 0), max(2.0, fw * 0.03))
+    if float(m.max()) < 0.2:
+        return rgb
+    lab = _to_lab(rgb)
+    ref = _skin_lab(rgb, face)
+    fy0, fy1 = int(y + fh * 0.45), int(y + fh * 0.8)
+    fx0, fx1 = int(x + fw * 0.3), int(x + fw * 0.7)
+    face_l = float(np.median(lab[max(fy0, 0):fy1, max(fx0, 0):fx1, 0]))
+    neck_l = float(np.median(lab[..., 0][m > 0.5])) if (m > 0.5).any() else face_l
+    gap = face_l - 6.0 - neck_l
+    r = max(7, int(fw * 0.08)) | 1
+    for c in range(3):                                      # even out blotches (big blur blend, edges kept by the mask)
+        lab[..., c] = lab[..., c] * (1 - 0.5 * m) + cv2.GaussianBlur(lab[..., c], (0, 0), r) * 0.5 * m
+    if gap > 0:
+        lab[..., 0] += min(gap, 14.0) * 0.6 * m
+    if ref is not None:                                     # pull the neck's colour toward the face's, not fully
+        lab[..., 1] += (ref[0] - lab[..., 1]) * 0.3 * m
+        lab[..., 2] += (ref[1] - lab[..., 2]) * 0.3 * m
+    return _from_lab(lab)
+
+
 def crop_to_ratio(rgb: np.ndarray, face: Optional[tuple], ratio: float = TARGET_RATIO) -> tuple[np.ndarray, tuple]:
     """Crop to w/h = ratio. With a face, keep it around the upper third and never cut the head."""
     h, w = rgb.shape[:2]
@@ -503,6 +561,8 @@ def retouch(
     rgb = smooth_skin(rgb, mask, strength=SKIN_STRENGTH)
     rgb = local_contrast(rgb, 0.30, mask)
     rgb = apply_preset(rgb, p, face)
+    rgb = even_neck(rgb, face)
+    rgb = neutralize_shadows(rgb, mask)
     rgb = roll_off(rgb)
 
     if crop:

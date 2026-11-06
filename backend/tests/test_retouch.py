@@ -194,3 +194,15 @@ def test_anchor_leaves_neutral_walls_mostly_alone(portrait):
     shift_wall = np.abs(_to_lab(out[:20, :20]) - _to_lab(wall[:20, :20])).max()
     shift_skin = np.abs(_to_lab(out) - _to_lab(wall)).max()
     assert shift_wall <= 0.25 * max(shift_skin, 1e-6) + 0.5
+
+
+def test_dark_hair_is_not_tinted_and_neutralize_leaves_bright_alone():
+    import numpy as np
+    from app.retouch import neutralize_shadows, _to_lab
+    img = np.zeros((40, 40, 3), np.float32)
+    img[:20] = (0.04, 0.05, 0.11)           # bluish near-black
+    img[20:] = (0.80, 0.62, 0.52)           # skin-ish
+    out = neutralize_shadows(img)
+    a0, a1 = _to_lab(img), _to_lab(out)
+    assert abs(a1[:20, :, 2]).mean() < abs(a0[:20, :, 2]).mean() * 0.6
+    assert np.allclose(a1[25:], a0[25:], atol=0.5)
