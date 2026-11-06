@@ -41,10 +41,10 @@ class Preset:
 
 
 PRESETS = {
-    "clean": Preset("clean", 0.0, 0.0, 1.10, 0.34, 0.00, 0.58),
-    "warm_film": Preset("warm_film", 5.0, 1.0, 1.00, 0.38, 0.035, 0.56),
-    "cool_mute": Preset("cool_mute", -4.5, -0.8, 0.86, 0.36, 0.03, 0.56),
-    "soft_bright": Preset("soft_bright", 1.5, 0.4, 0.98, 0.20, 0.04, 0.63),
+    "clean": Preset("clean", 0.0, 0.0, 1.10, 0.34, 0.00, 0.55),
+    "warm_film": Preset("warm_film", 5.0, 1.0, 1.00, 0.38, 0.035, 0.53),
+    "cool_mute": Preset("cool_mute", -4.5, -0.8, 0.86, 0.36, 0.03, 0.53),
+    "soft_bright": Preset("soft_bright", 1.5, 0.4, 0.98, 0.20, 0.04, 0.60),
 }
 
 
@@ -218,6 +218,31 @@ def auto_levels(rgb: np.ndarray) -> tuple[np.ndarray, tuple]:
     return out, (round(lo, 3), round(hi, 3))
 
 
+def guarded_white_balance(rgb: np.ndarray, face: Optional[tuple]) -> tuple[np.ndarray, tuple]:
+    """White balance that never washes the face out.
+
+    A scene dominated by one colour (autumn leaves, a wood wall) fools gray-world / white-patch into 'correcting'
+    the colour away, and the skin goes pale or grey with it. When the skin already sat in a healthy range and the
+    correction would remove more than ~15% of its colour, the correction is weakened until it does not.
+    """
+    out, gains = auto_white_balance(rgb)
+    if face is None:
+        return out, gains
+    before, after = _skin_lab(rgb, face), _skin_lab(out, face)
+    if before is None or after is None:
+        return out, gains
+    in_band = SKIN_A_BAND[0] <= before[0] <= SKIN_A_BAND[1] + 1 and SKIN_B_BAND[0] <= before[1] <= SKIN_B_BAND[1] + 1
+    if not in_band:
+        return out, gains
+    c0 = float(np.hypot(*before))
+    for strength in (0.45, 0.2, 0.0):
+        if float(np.hypot(*after)) >= 0.85 * c0:
+            break
+        out, gains = auto_white_balance(rgb, strength=strength)
+        after = _skin_lab(out, face) or after
+    return out, gains
+
+
 def roll_off(rgb: np.ndarray, knee: float = 0.80) -> np.ndarray:
     """Soft shoulder on luma above `knee` so bright shirts, walls and skin highlights keep detail instead of clipping.
 
@@ -251,8 +276,12 @@ def auto_exposure(rgb: np.ndarray, face: Optional[tuple], target: float) -> tupl
     before = float(np.clip(before, 0.04, 0.96))
     # gamma such that before ** g == target  (in luma space)
     g = np.log(target) / np.log(before)
-    g = float(np.clip(g, 0.55, 1.6))
+    g = float(np.clip(g, 0.72, 1.6))          # lifting too hard bleaches the skin; 0.72 is about +1 stop on a dark face
     out = np.power(np.clip(rgb, 1e-5, 1.0), g)
+    if g < 1.0:                                # a gamma lift pales colours: put back the colour it took (skin stays skin)
+        lab = _to_lab(out)
+        lab[..., 1:] *= 1.0 + 0.6 * (1.0 - g)
+        out = _from_lab(lab)
 
     luma = _luma(out)[..., None]
     # shadow lift: only darkest tones, keeps blacks from crushing
@@ -426,7 +455,7 @@ def retouch(
     face = detect_face(rgb)
     report.face_found = face is not None
 
-    rgb, gains = auto_white_balance(rgb)
+    rgb, gains = guarded_white_balance(rgb, face)
     report.wb_gains = tuple(round(g, 3) for g in gains)
 
     noise = estimate_noise(rgb)
