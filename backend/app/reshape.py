@@ -16,7 +16,7 @@ import numpy as np
 from .face import Face, detect_face_info, landmarks
 
 LEVELS = {0: (0.0, 0.0), 1: (0.05, 0.025), 2: (0.08, 0.04)}      # (eye magnification, jaw pull as share of face width)
-MIN_FACE_PX = 90                                                # face box height below which nothing visible happens
+MIN_FACE_PX = 160                                               # face box height below which nothing visible happens
 
 _R_EYE = [33, 160, 158, 133, 153, 144]
 _L_EYE = [362, 385, 387, 263, 373, 380]

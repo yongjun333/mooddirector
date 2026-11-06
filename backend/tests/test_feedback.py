@@ -37,7 +37,7 @@ def test_returns_validated_feedback_and_sends_image(photo):
     assert fb.good == GOOD["good"] and fb.fix.endswith("보세요.")
     msg = fake.calls[0]["messages"][0]["content"]
     assert msg[0]["type"] == "image" and "첫 번째 인증샷" in msg[1]["text"]
-    assert fake.calls[0]["tool_choice"]["name"] == "give_feedback"
+    assert fake.calls[0]["tool_choice"]["type"] == "auto"
 
 
 def test_retries_once_when_answer_breaks_a_rule(photo):

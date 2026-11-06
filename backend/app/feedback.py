@@ -91,6 +91,20 @@ def make_client():
     return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", "").strip() or None, timeout=20.0, max_retries=0)
 
 
+def _json_from_text(content) -> Optional[dict]:
+    """Fallback when the model answers in text instead of calling the tool: pull the first JSON object."""
+    import json
+    text = "".join(getattr(b, "text", "") for b in content if getattr(b, "type", "") == "text")
+    a, z = text.find("{"), text.rfind("}")
+    if a < 0 or z <= a:
+        return None
+    try:
+        obj = json.loads(text[a:z + 1])
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
 def get_feedback(photo: bytes, context: Optional[str] = None, client=None, retries: int = 1) -> Feedback:
     """One photo (and optional one-line context such as today's goal) in, validated Feedback out."""
     client = client or make_client()
@@ -100,18 +114,19 @@ def get_feedback(photo: bytes, context: Optional[str] = None, client=None, retri
     for _ in range(retries + 1):
         msg = client.messages.create(
             model=MODEL, max_tokens=600, system=SYSTEM,
-            tools=[TOOL], tool_choice={"type": "tool", "name": "give_feedback"},
+            tools=[TOOL], tool_choice={"type": "auto"},
             messages=[{"role": "user", "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
                 {"type": "text", "text": note},
             ]}],
         )
         block = next((b for b in msg.content if getattr(b, "type", "") == "tool_use"), None)
-        if block is None:
+        data = block.input if block is not None else _json_from_text(msg.content)
+        if data is None:
             last = ValueError("no tool output")
             continue
         try:
-            return validate(block.input)
+            return validate(data)
         except ValueError as exc:
             last = exc
     raise RuntimeError(f"feedback failed: {last}")

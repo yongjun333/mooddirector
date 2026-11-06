@@ -278,11 +278,13 @@ def auto_exposure(rgb: np.ndarray, face: Optional[tuple], target: float) -> tupl
     before = float(np.clip(before, 0.04, 0.96))
     # gamma such that before ** g == target  (in luma space)
     g = np.log(target) / np.log(before)
-    g = float(np.clip(g, 0.72, 1.6))          # lifting too hard bleaches the skin; 0.72 is about +1 stop on a dark face
+    g = float(np.clip(g, 0.80, 1.6))
+    if before >= target * 0.88:                # already bright (flash, daylight): do not push, it turns skin chalky and pink
+        g = max(g, 1.0)          # lifting too hard bleaches the skin; 0.72 is about +1 stop on a dark face
     out = np.power(np.clip(rgb, 1e-5, 1.0), g)
     if g < 1.0:                                # a gamma lift pales colours: put back the colour it took (skin stays skin)
         lab = _to_lab(out)
-        lab[..., 1:] *= 1.0 + 0.6 * (1.0 - g)
+        lab[..., 1:] *= 1.0 + 0.25 * (1.0 - g)
         out = _from_lab(lab)
 
     luma = _luma(out)[..., None]

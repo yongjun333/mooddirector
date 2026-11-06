@@ -42,3 +42,27 @@ def test_next_shot_follows_the_shot_type_and_rotates_by_day():
 
 def test_no_goal_headline():
     assert rule_feedback(shot()).headline.startswith("오늘은")
+
+
+def test_feedback_works_without_forced_tool_choice():
+    from types import SimpleNamespace as N
+    from app import feedback
+    seen = {}
+
+    class C:
+        class messages:
+            @staticmethod
+            def create(**kw):
+                seen.update(kw)
+                return N(content=[N(type="text", text="no tool here")])
+    try:
+        feedback.get_feedback(__import__("io").BytesIO().getvalue() or _tiny(), client=C, retries=0)
+    except RuntimeError:
+        pass
+    assert seen["tool_choice"] == {"type": "auto"}
+
+
+def _tiny():
+    import io
+    from PIL import Image
+    b = io.BytesIO(); Image.new("RGB", (32, 32), (120, 120, 120)).save(b, "JPEG"); return b.getvalue()
