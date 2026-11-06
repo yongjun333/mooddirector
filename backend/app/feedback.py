@@ -87,7 +87,8 @@ def validate(raw: dict) -> Feedback:
 
 def make_client():
     import anthropic
-    return anthropic.Anthropic()
+    # a stalled call must not hold the photo hostage: short timeout, no hidden SDK retries
+    return anthropic.Anthropic(timeout=20.0, max_retries=0)
 
 
 def get_feedback(photo: bytes, context: Optional[str] = None, client=None, retries: int = 1) -> Feedback:
