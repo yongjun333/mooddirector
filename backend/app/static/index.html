@@ -117,20 +117,11 @@ async function renderHome(){
     ${done.length && me.look_chosen ? `<div style="height:8px"></div><button class="ghost" id="relook">내 룩 바꾸기</button>` : ""}
     <div class="card"><h2>이렇게 보내보세요</h2>
       <p class="sub">같은 포즈로 3~5장 찍어서 한 번에 보내면, 제일 잘 나온 컷을 골라 보정해드려요. 고르는 건 저희가 할게요.</p></div>
-    <div class="card"><h2>얼굴 보정</h2>
-      <p class="sub">눈은 살짝 크게, 턱선은 부드럽게. 실물에 가깝게만 다듬어요.</p>
-      <div style="display:flex;gap:8px;margin-top:10px" id="flv">${[["끄기", 0], ["자연스럽게", 1], ["조금 더", 2]].map(([t, v]) =>
-        `<button class="${(me.face_level ?? 1) === v ? "" : "ghost"}" data-v="${v}" style="padding:10px 6px">${t}</button>`).join("")}</div></div>
     <h2 style="margin-top:22px">내 피드</h2>
     ${done.length ? `<div class="grid" id="grid"></div>` : `<div class="card center"><p class="sub">아직 올린 사진이 없어요. 첫 사진이 여기에 모여요.</p></div>`}`;
   document.getElementById("out").onclick = logout;
   document.getElementById("new").onclick = renderPick;
   document.getElementById("newc").onclick = renderCarouselPick;
-  document.querySelectorAll("#flv button").forEach(b => b.onclick = async () => {
-    const fd = new FormData(); fd.append("level", b.dataset.v);
-    const r = await api("/v1/me/face_level", { method: "PUT", body: fd });
-    if (r.ok) { me.face_level = Number(b.dataset.v); document.querySelectorAll("#flv button").forEach(x => x.className = x === b ? "" : "ghost"); }
-  });
   const rl = document.getElementById("relook");
   if (rl) rl.onclick = async () => { const c = done[0]; renderLooks(c, await photoUrl(c.photo_url)); };
   const g = document.getElementById("grid");

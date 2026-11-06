@@ -22,6 +22,8 @@ from PIL import Image, ImageOps
 from .skin import skin_mask, smooth_skin
 
 ASSETS = os.path.join(os.path.dirname(__file__), "assets")
+# Face-shape warping (close-range fix, eyes, jaw) is OFF by default: it distorted faces. MOOD_FACE_WARP=on enables it.
+WARP_ON = os.environ.get("MOOD_FACE_WARP", "off").lower() == "on"
 MAX_SIDE = 1600
 TARGET_RATIO = 4 / 5  # width / height, Instagram portrait feed
 SKIN_STRENGTH = 0.75  # how much of the skin evening/softening is applied inside the face mask
@@ -468,9 +470,11 @@ def retouch(
     report.face_found = face is not None
 
     from .lens import fix_close_distortion
-    rgb, report.lens_pull = fix_close_distortion(rgb, face)
+    if WARP_ON:
+        rgb, report.lens_pull = fix_close_distortion(rgb, face)
     from .reshape import refine_face
-    rgb, report.reshape = refine_face(rgb, face_level)
+    if WARP_ON:
+        rgb, report.reshape = refine_face(rgb, face_level)
 
     rgb, gains = guarded_white_balance(rgb, face)
     report.wb_gains = tuple(round(g, 3) for g in gains)
