@@ -133,19 +133,23 @@ def get_feedback(photo: bytes, context: Optional[str] = None, client=None, retri
     b64 = base64.b64encode(_shrink(photo)).decode("ascii")
     note = f"오늘의 목표/상황: {context}" if context else "오늘 올린 사진에 피드백해줘."
     last: Optional[Exception] = None
-    for _ in range(retries + 1):
+    for attempt in range(retries + 1):
+        if attempt:                                   # second try: say it plainly, the first answer had no tool call
+            note = note + "\n\n반드시 give_feedback 도구를 호출해서 답해. 글로 답하지 마."
         msg = client.messages.create(
             model=MODEL, max_tokens=900, system=SYSTEM,
             tools=[TOOL], tool_choice={"type": "auto"},
             messages=[{"role": "user", "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
-                {"type": "text", "text": note},
+                {"type": "text", "text": note + "\n\ngive_feedback 도구를 호출해서 답해줘."},
             ]}],
         )
         block = next((b for b in msg.content if getattr(b, "type", "") == "tool_use"), None)
         data = block.input if block is not None else _json_from_text(msg.content)
         if data is None:
-            last = ValueError("no tool output")
+            kinds = ",".join(getattr(b, "type", "?") for b in msg.content) or "empty"
+            text = "".join(getattr(b, "text", "") for b in msg.content if getattr(b, "type", "") == "text")[:100].replace("\n", " ")
+            last = ValueError(f"no tool output (stop={getattr(msg, 'stop_reason', '?')}, blocks={kinds}, text={text!r})")
             continue
         try:
             return validate(data)
