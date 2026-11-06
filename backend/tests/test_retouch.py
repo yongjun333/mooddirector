@@ -128,7 +128,7 @@ def test_skin_anchor_noop_without_face(portrait):
 
 def test_skin_pulled_into_band(portrait):
     grey = portrait.copy()
-    grey = grey * 0.35 + grey.mean(axis=-1, keepdims=True) * 0.65  # desaturate hard
+    grey = grey * 0.6 + grey.mean(axis=-1, keepdims=True) * 0.4  # desaturate, but still credible skin
     face = detect_face(grey)
     assert face is not None
     _, before, after = skin_anchor(grey, face)
@@ -175,3 +175,22 @@ def test_api_rejects_oversize():
 def test_health():
     r = client.get("/health")
     assert r.status_code == 200 and "clean" in r.json()["presets"]
+
+
+def test_implausible_skin_sample_does_not_tint_the_frame(portrait):
+    grey = portrait * 0.2 + portrait.mean(axis=-1, keepdims=True) * 0.8             # a face we cannot trust as skin
+    face = detect_face(grey)
+    assert face is not None
+    out, before, after = skin_anchor(grey, face)
+    assert np.array_equal(out, grey) and before == after
+
+
+def test_anchor_leaves_neutral_walls_mostly_alone(portrait):
+    from app.retouch import _to_lab
+    face = detect_face(portrait)
+    wall = portrait.copy()
+    wall[:20, :20] = 0.8                                                             # a neutral white patch
+    out, _, _ = skin_anchor(wall, face)
+    shift_wall = np.abs(_to_lab(out[:20, :20]) - _to_lab(wall[:20, :20])).max()
+    shift_skin = np.abs(_to_lab(out) - _to_lab(wall)).max()
+    assert shift_wall <= 0.25 * max(shift_skin, 1e-6) + 0.5

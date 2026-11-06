@@ -332,14 +332,21 @@ def skin_anchor(rgb: np.ndarray, face: Optional[tuple], strength: float = 0.75) 
     if before is None:
         return rgb, None, None
     a, b = before
+    if a < SKIN_A_BAND[0] - 3.0:
+        return rgb, before, before        # not credible skin (hidden face, hair, grey shadow): don't tint the frame for it
     da = (float(np.clip(a, *SKIN_A_BAND)) - a) * strength
     db = (float(np.clip(b, *SKIN_B_BAND)) - b) * strength
     da, db = float(np.clip(da, -3.5, 4.5)), float(np.clip(db, -4.5, 6.0))
     if abs(da) < 0.15 and abs(db) < 0.15:
         return rgb, before, before
     lab = _to_lab(rgb)
-    lab[..., 1] += da
-    lab[..., 2] += db
+    # The shift is meant for skin. Applied flat it tints everything: a white wall or sofa went pink when the face
+    # sample was pale. Weight it by how colourful each pixel is: neutrals keep ~20%, skin-level colour gets all of it.
+    chroma = np.hypot(lab[..., 1], lab[..., 2])
+    t = np.clip((chroma - 8.0) / 6.0, 0.0, 1.0)
+    w = 0.2 + 0.8 * (t * t * (3.0 - 2.0 * t))
+    lab[..., 1] += da * w
+    lab[..., 2] += db * w
     out = _from_lab(lab)
     return out, before, _skin_lab(out, face)
 
