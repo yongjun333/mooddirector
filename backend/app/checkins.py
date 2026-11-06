@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
@@ -59,8 +60,13 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
     result = pick_best(shots, shot_type)
     final, fb, fb_failed, skip_fb = None, None, False, False
     if result.verdict == "ok":
-        final, _ = retouch(shots[result.best_index], preset=user.preset, face_level=_level(user))
         source = "claude" if feedback_fn is get_feedback else "custom"
+        # The coaching call is network wait, the retouch is CPU: run them together so the person waits for the slower
+        # one instead of both. The model looks at the shot as it was taken, which is also what the advice is about.
+        use_model = not (feedback_fn is get_feedback and not feedback_enabled())
+        pool = ThreadPoolExecutor(max_workers=1) if use_model else None
+        fut = pool.submit(feedback_fn, shots[result.best_index], goal or None) if pool else None
+        final, _ = retouch(shots[result.best_index], preset=user.preset, face_level=_level(user))
 
         note = None
 
@@ -70,11 +76,11 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
             source = "rules"
             return rule_feedback(result.scores[result.best_index], goal or None, shot_type, today_kst(now).toordinal())
 
-        if feedback_fn is get_feedback and not feedback_enabled():
+        if fut is None:
             fb = _rules()                        # no key: measurement-based card, nothing to wait for
         else:
             try:                                 # feedback must never block the photo she came for
-                fb = feedback_fn(final, goal or None)
+                fb = fut.result()
             except Exception as exc:
                 if feedback_fn is get_feedback:
                     log.warning("feedback model call failed: %s: %s", type(exc).__name__, str(exc)[:300])

@@ -24,7 +24,7 @@ from .skin import skin_mask, smooth_skin
 ASSETS = os.path.join(os.path.dirname(__file__), "assets")
 # Face-shape warping (close-range fix, eyes, jaw) is OFF by default: it distorted faces. MOOD_FACE_WARP=on enables it.
 WARP_ON = os.environ.get("MOOD_FACE_WARP", "off").lower() == "on"
-MAX_SIDE = 1600
+MAX_SIDE = 1280
 TARGET_RATIO = 4 / 5  # width / height, Instagram portrait feed
 SKIN_STRENGTH = 0.75  # how much of the skin evening/softening is applied inside the face mask
 
@@ -129,6 +129,8 @@ def strip_bars(rgb: np.ndarray) -> np.ndarray:
 def encode_jpeg(rgb: np.ndarray, quality: int = 92) -> bytes:
     arr = np.clip(rgb * 255.0 + 0.5, 0, 255).astype(np.uint8)
     buf = io.BytesIO()
+    from PIL import ImageFile
+    ImageFile.MAXBLOCK = max(ImageFile.MAXBLOCK, 64 * 1024 * 1024)   # optimize=True needs the whole stream in one block (noisy photos)
     Image.fromarray(arr).save(buf, format="JPEG", quality=quality, subsampling=0, optimize=True)
     return buf.getvalue()
 
@@ -382,7 +384,7 @@ def denoise(rgb: np.ndarray, sigma: float) -> np.ndarray:
     u8 = np.clip(rgb * 255.0 + 0.5, 0, 255).astype(np.uint8)
     bgr = cv2.cvtColor(u8, cv2.COLOR_RGB2BGR)
     h = float(np.clip(sigma * 255.0 * 1.4, 3.0, 9.0))
-    out = cv2.fastNlMeansDenoisingColored(bgr, None, h, h, 5, 15)
+    out = cv2.fastNlMeansDenoisingColored(bgr, None, h, h, 5, 9)
     return cv2.cvtColor(out, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
 
 
@@ -479,7 +481,8 @@ def remove_blemishes(rgb: np.ndarray, mask: Optional[np.ndarray]) -> np.ndarray:
 
 def even_neck(rgb: np.ndarray, face: Optional[tuple]) -> np.ndarray:
     """Neck skin sits in shadow and looks dull or dirty next to the face. Lift it part of the way toward the face
-    tone and smooth the blotches, inside a soft region under the jaw limited to skin-coloured pixels."""
+    tone and smooth the blotches, inside a soft region under the jaw limited to skin-coloured pixels.
+    Works on a crop around the neck and blurs at reduced size, so it stays cheap on a slow server."""
     if face is None:
         return rgb
     h, w = rgb.shape[:2]
@@ -489,35 +492,44 @@ def even_neck(rgb: np.ndarray, face: Optional[tuple]) -> np.ndarray:
     cx, top, bot = x + fw / 2, y + fh * 0.84, min(h, y + fh * 1.75)
     if bot - top < 20:
         return rgb
-    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    x0, x1 = int(max(0, cx - fw * 0.42)), int(min(w, cx + fw * 0.42))
+    y0, y1 = int(max(0, top)), int(min(h, bot))
+    if x1 - x0 < 20 or y1 - y0 < 20:
+        return rgb
+    crop = rgb[y0:y1, x0:x1]
+    ch, cw = crop.shape[:2]
+    ys, xs = np.mgrid[y0:y1, x0:x1].astype(np.float32)
     ex = np.clip(1.0 - np.abs(xs - cx) / (fw * 0.42), 0.0, 1.0)
     ey = np.clip((ys - top) / (fh * 0.12), 0.0, 1.0) * np.clip((bot - ys) / (fh * 0.25), 0.0, 1.0)
-    region = ex * ey
-    if float(region.max()) <= 0:
-        return rgb
-    u8 = np.clip(rgb * 255, 0, 255).astype(np.uint8)
+    u8 = np.clip(crop * 255, 0, 255).astype(np.uint8)
     ycc = cv2.cvtColor(u8, cv2.COLOR_RGB2YCrCb)
     cr, cb = ycc[..., 1], ycc[..., 2]
     skin = ((cr >= 128) & (cr <= 180) & (cb >= 72) & (cb <= 130) & (ycc[..., 0] > 35)).astype(np.float32)
-    m = cv2.GaussianBlur(region * skin, (0, 0), max(2.0, fw * 0.03))
+    m = cv2.GaussianBlur(ex * ey * skin, (0, 0), max(2.0, fw * 0.03))
     if float(m.max()) < 0.2:
         return rgb
-    lab = _to_lab(rgb)
     ref = _skin_lab(rgb, face)
-    fy0, fy1 = int(y + fh * 0.45), int(y + fh * 0.8)
-    fx0, fx1 = int(x + fw * 0.3), int(x + fw * 0.7)
-    face_l = float(np.median(lab[max(fy0, 0):fy1, max(fx0, 0):fx1, 0]))
+    fy0, fy1 = max(int(y + fh * 0.45), 0), int(y + fh * 0.8)
+    fx0, fx1 = max(int(x + fw * 0.3), 0), int(x + fw * 0.7)
+    face_l = float(np.median(_to_lab(rgb[fy0:fy1, fx0:fx1])[..., 0])) if fy1 > fy0 and fx1 > fx0 else None
+    lab = _to_lab(crop)
     neck_l = float(np.median(lab[..., 0][m > 0.5])) if (m > 0.5).any() else face_l
-    gap = face_l - 6.0 - neck_l
-    r = max(7, int(fw * 0.08)) | 1
+    gap = (face_l - 6.0 - neck_l) if face_l is not None and neck_l is not None else 0.0
+    sc = 4                                                  # blur at 1/4 size: same look, a fraction of the time
+    sw, sh = max(1, cw // sc), max(1, ch // sc)
+    r = max(2.0, fw * 0.08 / sc)
     for c in range(3):                                      # even out blotches (big blur blend, edges kept by the mask)
-        lab[..., c] = lab[..., c] * (1 - 0.85 * m) + cv2.GaussianBlur(lab[..., c], (0, 0), r) * 0.85 * m
+        small = cv2.resize(lab[..., c], (sw, sh), interpolation=cv2.INTER_AREA)
+        blur = cv2.resize(cv2.GaussianBlur(small, (0, 0), r), (cw, ch), interpolation=cv2.INTER_LINEAR)
+        lab[..., c] = lab[..., c] * (1 - 0.85 * m) + blur * 0.85 * m
     if gap > 0:
         lab[..., 0] += min(gap, 18.0) * 0.9 * m
     if ref is not None:                                     # pull the neck's colour toward the face's, not fully
         lab[..., 1] += (ref[0] - lab[..., 1]) * 0.5 * m
         lab[..., 2] += (ref[1] - lab[..., 2]) * 0.5 * m
-    return _from_lab(lab)
+    out = rgb.copy()
+    out[y0:y1, x0:x1] = _from_lab(lab)
+    return out
 
 
 def crop_to_ratio(rgb: np.ndarray, face: Optional[tuple], ratio: float = TARGET_RATIO) -> tuple[np.ndarray, tuple]:
