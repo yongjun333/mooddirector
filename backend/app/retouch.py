@@ -428,6 +428,55 @@ def neutralize_shadows(rgb: np.ndarray, mask: Optional[np.ndarray] = None) -> np
     return _from_lab(lab)
 
 
+def remove_blemishes(rgb: np.ndarray, mask: Optional[np.ndarray]) -> np.ndarray:
+    """Take out small red spots (pimples) inside the face mask by painting in the surrounding skin tone.
+
+    Only isolated, small, redder-than-surroundings blobs qualify. Moles (dark, not red), freckles in a group,
+    lips, brows and large patches are left alone, so the person still looks like themselves."""
+    if mask is None or float(mask.max()) < 0.3:
+        return rgb
+    h, w = rgb.shape[:2]
+    face_px = float(np.sqrt((mask > 0.5).sum()))
+    if face_px < 120:
+        return rgb
+    lab = _to_lab(rgb)
+    a, l = lab[..., 1], lab[..., 0]
+    k = int(face_px * 0.12) | 1
+    bg_a = cv2.medianBlur(np.clip(a * 4 + 128, 0, 255).astype(np.uint8), min(k, 255)).astype(np.float32)
+    bg_a = (bg_a - 128) / 4.0
+    bg_l = cv2.medianBlur(np.clip(l * 2.55, 0, 255).astype(np.uint8), min(k, 255)).astype(np.float32) / 2.55
+    red = (a - bg_a) - 0.04 * np.abs(l - bg_l)      # redder than its surroundings, not merely darker
+    cand = ((red > 3.2) & (mask > 0.7)).astype(np.uint8)
+    cand = cv2.morphologyEx(cand, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    n, lbl, stats, _ = cv2.connectedComponentsWithStats(cand, connectivity=8)
+    max_area = (face_px * 0.07) ** 2 * 0.6
+    min_area = max(6.0, (face_px * 0.008) ** 2)
+    spot = np.zeros((h, w), np.float32)
+    kept = 0
+    for i in range(1, n):
+        x0, y0, bw, bh, area = stats[i]
+        if not (min_area <= area <= max_area):
+            continue
+        if max(bw, bh) > 2.2 * min(bw, bh):         # elongated = a crease or a scratch, not a spot
+            continue
+        spot[lbl == i] = 1.0
+        kept += 1
+        if kept >= 12:
+            break
+    if kept == 0:
+        return rgb
+    pad = max(2, int(face_px * 0.012))
+    spot = cv2.dilate(spot, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * pad + 1, 2 * pad + 1)))
+    soft = cv2.GaussianBlur(spot, (0, 0), max(1.2, pad * 0.7)).clip(0, 1)
+    fill = np.clip(cv2.medianBlur(np.clip(rgb * 255, 0, 255).astype(np.uint8), min(k | 1, 255)), 0, 255).astype(np.float32) / 255.0
+    # keep the local brightness texture: only the colour comes from the surroundings
+    lab_f = _to_lab(fill)
+    lab[..., 1] = lab[..., 1] * (1 - soft) + lab_f[..., 1] * soft
+    lab[..., 2] = lab[..., 2] * (1 - soft * 0.8) + lab_f[..., 2] * soft * 0.8
+    lab[..., 0] = lab[..., 0] * (1 - soft * 0.7) + lab_f[..., 0] * soft * 0.7
+    return _from_lab(lab)
+
+
 def even_neck(rgb: np.ndarray, face: Optional[tuple]) -> np.ndarray:
     """Neck skin sits in shadow and looks dull or dirty next to the face. Lift it part of the way toward the face
     tone and smooth the blotches, inside a soft region under the jaw limited to skin-coloured pixels."""
@@ -437,7 +486,7 @@ def even_neck(rgb: np.ndarray, face: Optional[tuple]) -> np.ndarray:
     x, y, fw, fh = [float(v) for v in face[:4]]
     if fw < 80:
         return rgb
-    cx, top, bot = x + fw / 2, y + fh * 0.92, min(h, y + fh * 1.75)
+    cx, top, bot = x + fw / 2, y + fh * 0.84, min(h, y + fh * 1.75)
     if bot - top < 20:
         return rgb
     ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
@@ -462,12 +511,12 @@ def even_neck(rgb: np.ndarray, face: Optional[tuple]) -> np.ndarray:
     gap = face_l - 6.0 - neck_l
     r = max(7, int(fw * 0.08)) | 1
     for c in range(3):                                      # even out blotches (big blur blend, edges kept by the mask)
-        lab[..., c] = lab[..., c] * (1 - 0.5 * m) + cv2.GaussianBlur(lab[..., c], (0, 0), r) * 0.5 * m
+        lab[..., c] = lab[..., c] * (1 - 0.85 * m) + cv2.GaussianBlur(lab[..., c], (0, 0), r) * 0.85 * m
     if gap > 0:
-        lab[..., 0] += min(gap, 14.0) * 0.6 * m
+        lab[..., 0] += min(gap, 18.0) * 0.9 * m
     if ref is not None:                                     # pull the neck's colour toward the face's, not fully
-        lab[..., 1] += (ref[0] - lab[..., 1]) * 0.3 * m
-        lab[..., 2] += (ref[1] - lab[..., 2]) * 0.3 * m
+        lab[..., 1] += (ref[0] - lab[..., 1]) * 0.5 * m
+        lab[..., 2] += (ref[1] - lab[..., 2]) * 0.5 * m
     return _from_lab(lab)
 
 
@@ -558,6 +607,7 @@ def retouch(
 
     mask = skin_mask(rgb)
     report.skin_smoothed = mask is not None
+    rgb = remove_blemishes(rgb, mask)
     rgb = smooth_skin(rgb, mask, strength=SKIN_STRENGTH)
     rgb = local_contrast(rgb, 0.30, mask)
     rgb = apply_preset(rgb, p, face)

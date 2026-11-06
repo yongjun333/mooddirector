@@ -67,3 +67,26 @@ def test_roll_off_keeps_highlight_detail_and_hue():
     out = roll_off(img)
     assert out.max() < 0.99 and np.all(np.diff(out[0, :, 0]) > 0)       # no clipping, still monotonic (detail kept)
     assert np.allclose(out[..., 1] / out[..., 0], img[..., 1] / img[..., 0], atol=1e-3)   # hue unchanged
+
+
+def _lab(img):
+    return cv2.cvtColor(img.astype(np.float32), cv2.COLOR_RGB2LAB)
+
+
+def test_red_pimple_removed_but_dark_mole_kept(portrait):
+    from app.retouch import remove_blemishes
+    m = skin_mask(portrait)
+    ys, xs = np.where(m > 0.9)
+    cy, cx = int(np.median(ys)), int(np.median(xs))
+    r = max(3, int(np.sqrt((m > 0.5).sum()) * 0.02))
+    img = portrait.copy()
+    yy, xx = np.mgrid[:img.shape[0], :img.shape[1]]
+    pim = (yy - cy) ** 2 + (xx - (cx - 5 * r)) ** 2 < r * r
+    mole = (yy - cy) ** 2 + (xx - (cx + 5 * r)) ** 2 < r * r
+    lab = _lab(img); lab[pim, 1] += 14; lab[pim, 0] -= 3
+    img = np.clip(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB), 0, 1)
+    img[mole] = img[mole] * 0.45                                    # dark, not red
+    before_a = _lab(img)[pim, 1].mean()
+    out = remove_blemishes(img, m)
+    assert _lab(out)[pim, 1].mean() < before_a - 6                   # the red spot is gone
+    assert _lab(out)[mole, 0].mean() < _lab(img)[mole, 0].mean() + 6  # the mole stays dark
