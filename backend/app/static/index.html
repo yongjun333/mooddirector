@@ -112,12 +112,15 @@ async function renderHome(){
     <div class="nav"><div><h1>${esc(me.nickname)}님, 안녕하세요</h1></div><button class="link" id="out">로그아웃</button></div>
     <div class="card streak"><div class="flame">🔥</div><div>${streakLine}</div></div>
     <button id="new">오늘 사진 보내기</button>
+    <div style="height:8px"></div>
+    <button class="ghost" id="newc">캐러셀 만들기 (여러 장 → 슬라이드)</button>
     <div class="card"><h2>이렇게 보내보세요</h2>
       <p class="sub">같은 포즈로 3~5장 찍어서 한 번에 보내면, 제일 잘 나온 컷을 골라 보정해드려요. 고르는 건 저희가 할게요.</p></div>
     <h2 style="margin-top:22px">내 피드</h2>
     ${done.length ? `<div class="grid" id="grid"></div>` : `<div class="card center"><p class="sub">아직 올린 사진이 없어요. 첫 사진이 여기에 모여요.</p></div>`}`;
   document.getElementById("out").onclick = logout;
   document.getElementById("new").onclick = renderPick;
+  document.getElementById("newc").onclick = renderCarouselPick;
   const g = document.getElementById("grid");
   if (g) for (const c of done) {
     const img = document.createElement("img"); img.alt = "내 사진"; img.onclick = () => renderResult(c, img.src);
@@ -161,16 +164,69 @@ function renderPick(){
     } catch(e){ if (e.message !== "login") renderPickError("연결이 불안정해요. 다시 보내볼까요?"); }
   };
 }
+function renderCarouselPick(){
+  $app.innerHTML = `
+    <div class="nav"><button class="link" id="back">← 뒤로</button></div>
+    <h1>캐러셀 만들기</h1>
+    <p class="sub">올리고 싶은 사진을 한꺼번에 골라주세요 (최대 20장). 표지, 순서, 색 통일까지 맞춰드려요.</p>
+    <label class="btn ghost" style="margin:16px 0" for="files">사진 고르기</label>
+    <input id="files" type="file" accept="image/*" multiple>
+    <div class="thumbs" id="thumbs"></div>
+    <button id="send" disabled>만들기</button>
+    <p class="err" id="err"></p>`;
+  picked = [];
+  document.getElementById("back").onclick = renderHome;
+  const send = document.getElementById("send");
+  document.getElementById("files").onchange = e => {
+    picked = Array.from(e.target.files).slice(0, 20);
+    const t = document.getElementById("thumbs"); t.innerHTML = "";
+    picked.forEach(f => { const i = document.createElement("img"); i.src = URL.createObjectURL(f); i.alt = ""; t.appendChild(i); });
+    send.disabled = picked.length === 0;
+    send.textContent = picked.length ? `${picked.length}장으로 만들기` : "만들기";
+  };
+  send.onclick = async () => {
+    const fd = new FormData(); picked.forEach(f => fd.append("files", f));
+    fd.append("preset", (me && me.preset) || "clean");
+    renderWorking();
+    try {
+      const r = await api("/v1/carousel", { method: "POST", body: fd });
+      const back = m => { renderCarouselPick(); document.getElementById("err").textContent = m; };
+      if (r.status === 429) return back("오늘은 여기까지예요. 내일 다시 만나요.");
+      if (!r.ok) return back(r.status === 413 ? "사진 용량이 커요. 장수를 줄여서 다시 보내볼까요?" : "사진을 읽지 못했어요. 다른 사진으로 다시 해볼까요?");
+      renderCarouselResult(await r.json());
+    } catch(e){ if (e.message !== "login") { renderCarouselPick(); document.getElementById("err").textContent = "연결이 불안정해요. 다시 보내볼까요?"; } }
+  };
+}
+
+function renderCarouselResult(c){
+  if (c.verdict !== "ok") {
+    $app.innerHTML = `<div class="nav"><button class="link" id="back">← 홈</button></div>
+      <div class="card center" style="margin-top:8vh"><h2>한 장만 더 부탁해요</h2><p>${esc(c.message)}</p></div>
+      <button id="again">다시 고르기</button>`;
+    document.getElementById("back").onclick = renderHome; document.getElementById("again").onclick = renderCarouselPick; return;
+  }
+  const urls = c.photos_jpeg_b64.map(b => "data:image/jpeg;base64," + b);
+  $app.innerHTML = `<div class="nav"><button class="link" id="back">← 홈</button></div>
+    <h1>${urls.length}장 캐러셀</h1><p class="sub">옆으로 넘겨보세요. 첫 장이 표지예요.</p>
+    <div style="display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:10px;margin:14px 0">${urls.map((u, i) =>
+      `<div style="flex:0 0 86%;scroll-snap-align:center"><img class="hero" alt="${i + 1}번째" src="${u}"><p class="sub center" style="margin:6px 0">${i === 0 ? "표지" : i + 1}</p></div>`).join("")}</div>
+    <p class="sub">사진을 길게 눌러 저장하거나, 아래에서 한 장씩 받을 수 있어요.</p>
+    <div id="dl"></div><div style="height:6px"></div><button class="ghost" id="home">홈으로</button>`;
+  document.getElementById("dl").innerHTML = urls.map((u, i) => `<a class="btn" style="margin-bottom:8px" href="${u}" download="moodirector_${i + 1}.jpg">${i + 1}번 저장</a>`).join("");
+  document.getElementById("back").onclick = renderHome; document.getElementById("home").onclick = renderHome;
+}
+
 function renderPickError(m){ renderPick(); document.getElementById("err").textContent = m; }
 
 function renderWorking(){
-  const steps = ["제일 잘 나온 컷을 고르고 있어요", "색과 밝기를 다듬고 있어요", "오늘의 한마디를 준비하고 있어요"];
+  const steps = ["제일 잘 나온 컷을 고르고 있어요", "색과 밝기를 다듬고 있어요", me && me.feedback_enabled ? "오늘의 한마디를 준비하고 있어요" : "마무리하고 있어요"];
   $app.innerHTML = `<div class="center" style="padding-top:18vh"><div class="spin"></div><h2 id="step">${steps[0]}</h2><p class="sub">잠깐만 기다려 주세요</p></div>`;
   let i = 0; const t = setInterval(() => { const el = document.getElementById("step"); if (!el) return clearInterval(t); i = Math.min(i + 1, steps.length - 1); el.textContent = steps[i]; }, 4500);
 }
 
 function feedbackCard(c){
   const f = c.feedback;
+  if (me && !me.feedback_enabled && !f) return "";
   if (!f) return `<div class="card"><span class="tag">오늘의 한마디</span><p>피드백이 조금 늦어지고 있어요. 사진은 먼저 저장해 두었어요.</p></div>`;
   return `<div class="card"><span class="tag">오늘의 한마디</span><h2>${esc(f.headline)}</h2>
     ${f.good.map(g => `<div class="good"><b>✓</b><span>${esc(g)}</span></div>`).join("")}

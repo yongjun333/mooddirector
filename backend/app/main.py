@@ -17,7 +17,7 @@ from sqlalchemy import select
 
 from .carousel import build_carousel
 from . import auth
-from .checkins import run_checkin, streak
+from .checkins import feedback_enabled, run_checkin, streak
 from .looks import render_looks
 from .ratelimit import RateLimiter
 from .retention import delete_account
@@ -236,7 +236,7 @@ def me(uid: str = Depends(current_user_id)) -> dict:
     with SessionLocal() as s:
         u = _me(s, uid)
         return {"id": u.id, "nickname": u.nickname, "preset": u.preset, "look_chosen": u.look_chosen,
-                "streak": streak(s, uid)}
+                "feedback_enabled": feedback_enabled(), "streak": streak(s, uid)}
 
 
 @app.delete("/v1/me", status_code=204)

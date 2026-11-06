@@ -5,6 +5,7 @@ Kept free of FastAPI so it can be tested directly and moved into a worker later.
 from __future__ import annotations
 
 import hashlib
+import os
 from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
@@ -31,19 +32,27 @@ def _store(session, storage, checkin_id: str, kind: str, idx: int, data: bytes) 
                       sha256=hashlib.sha256(data).hexdigest(), size=len(data)))
 
 
+def feedback_enabled() -> bool:
+    """Coaching card needs the paid vision API: off without a key, or when MOOD_FEEDBACK=off."""
+    return bool(os.environ.get("ANTHROPIC_API_KEY")) and os.environ.get("MOOD_FEEDBACK", "on").lower() != "off"
+
+
 def run_checkin(session: Session, storage, user: User, shots: list, goal: str = "",
                 shot_type: str = "any", now: Optional[datetime] = None,
                 feedback_fn: Callable = get_feedback) -> Checkin:
     # All slow work (pick, retouch, LLM) happens BEFORE the first write, so the SQLite write lock is held only for
     # the few milliseconds of inserts and never blocks other requests.
     result = pick_best(shots, shot_type)
-    final, fb, fb_failed = None, None, False
+    final, fb, fb_failed, skip_fb = None, None, False, False
     if result.verdict == "ok":
         final, _ = retouch(shots[result.best_index], preset=user.preset)
-        try:                                     # feedback must never block the photo she came for
-            fb = feedback_fn(final, goal or None)
-        except Exception:
-            fb_failed = True
+        if feedback_fn is get_feedback and not feedback_enabled():
+            skip_fb = True                       # no key: don't wait on a call that cannot succeed
+        else:
+            try:                                 # feedback must never block the photo she came for
+                fb = feedback_fn(final, goal or None)
+            except Exception:
+                fb_failed = True
     ck = Checkin(user_id=user.id, local_date=today_kst(now), goal=goal, verdict=result.verdict,
                  retake_reason=result.retake_reason, best_index=result.best_index,
                  selection=result.as_dict())
@@ -53,7 +62,9 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
         _store(session, storage, ck.id, "original", i, data)
     if final is not None:
         _store(session, storage, ck.id, "final", 0, final)
-        if fb_failed:
+        if skip_fb:
+            pass
+        elif fb_failed:
             session.add(Feedback(checkin_id=ck.id, status="failed", content={}))
         else:
             session.add(Feedback(checkin_id=ck.id, status="ok", content=fb.as_dict()))
