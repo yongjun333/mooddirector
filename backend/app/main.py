@@ -19,7 +19,7 @@ from sqlalchemy import select
 
 from .carousel import build_carousel
 from . import auth
-from .checkins import feedback_enabled, run_checkin, streak
+from .checkins import _level, feedback_enabled, run_checkin, streak
 from .looks import render_looks
 from .tone import recommend
 from .ratelimit import RateLimiter
@@ -159,6 +159,7 @@ async def carousel(
     shot_type: str = Form("any"),
     preset: str = Form("clean"),
     max_slides: int = Form(10),
+    face_level: int = Form(1),
 ) -> dict:
     """Many photos in, an ordered and consistently graded carousel out (cover first)."""
     if preset not in PRESETS:
@@ -179,7 +180,7 @@ async def carousel(
             raise HTTPException(status_code=422, detail="empty file")
         shots.append(data)
     try:
-        plan, photos = await run_heavy(build_carousel, shots, preset=preset, shot_type=shot_type, max_slides=max_slides)
+        plan, photos = await run_heavy(build_carousel, shots, preset=preset, shot_type=shot_type, max_slides=max_slides, face_level=min(max(face_level, 0), 2))
     except Exception as exc:
         raise HTTPException(status_code=422, detail="could not read one of the images") from exc
     body = plan.as_dict()
@@ -251,7 +252,7 @@ def _me(s, uid: str) -> User:
 def me(uid: str = Depends(current_user_id)) -> dict:
     with SessionLocal() as s:
         u = _me(s, uid)
-        return {"id": u.id, "nickname": u.nickname, "preset": u.preset, "look_chosen": u.look_chosen,
+        return {"id": u.id, "nickname": u.nickname, "preset": u.preset, "look_chosen": u.look_chosen, "face_level": 1 if u.face_level is None else u.face_level,
                 "feedback_enabled": feedback_enabled(), "streak": streak(s, uid)}
 
 
@@ -337,11 +338,12 @@ def looks(checkin_id: str, uid: str = Depends(paid_user)) -> dict:
         ck = _own_checkin(s, uid, checkin_id)
         orig = next(p for p in ck.photos if p.kind == "original" and p.idx == ck.best_index)
         data = storage.get(orig.storage_key)
-    rendered = _looks_cache.get(checkin_id)
+        level = _level(_me(s, uid))
+    rendered = _looks_cache.get((checkin_id, level))
     if rendered is None:                              # opening the picker twice costs nothing the second time
         with heavy:
-            rendered = render_looks(data)
-        _looks_cache[checkin_id] = rendered
+            rendered = render_looks(data, level)
+        _looks_cache[(checkin_id, level)] = rendered
         while len(_looks_cache) > 12:
             _looks_cache.pop(next(iter(_looks_cache)))
     with SessionLocal() as s:
@@ -360,13 +362,13 @@ def set_preset(preset: str = Form(...), checkin_id: str = Form(""), uid: str = D
     photo_url = None
     final = None
     with SessionLocal() as s:                         # read first, then render with NO transaction open
-        _me(s, uid)
+        level = _level(_me(s, uid))
         if checkin_id:
             ck = _own_checkin(s, uid, checkin_id)
             orig = next(p for p in ck.photos if p.kind == "original" and p.idx == ck.best_index)
             okey = orig.storage_key
     if checkin_id:
-        final, _ = _locked(retouch, storage.get(okey), preset=preset)
+        final, _ = _locked(retouch, storage.get(okey), preset=preset, face_level=level)
     with SessionLocal() as s:                         # short write: only now take the lock
         u = _me(s, uid)
         u.preset, u.look_chosen = preset, True
@@ -379,3 +381,15 @@ def set_preset(preset: str = Form(...), checkin_id: str = Form(""), uid: str = D
             photo_url = f"/v1/photos/{fp.id}"
         s.commit()
         return {"preset": preset, "look_chosen": True, "photo_url": photo_url}
+
+
+@app.put("/v1/me/face_level")
+def set_face_level(level: int = Form(...), uid: str = Depends(current_user_id)) -> dict:
+    """0 = off, 1 = natural, 2 = a little more. Applies to photos from now on."""
+    if level not in (0, 1, 2):
+        raise HTTPException(status_code=422, detail="level must be 0, 1 or 2")
+    with SessionLocal() as s:
+        u = _me(s, uid)
+        u.face_level = level
+        s.commit()
+        return {"face_level": level}

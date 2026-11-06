@@ -69,6 +69,7 @@ class RetouchReport:
     noise_before: float = 0.0
     denoised: bool = False
     skin_smoothed: bool = False
+    reshape: dict = field(default_factory=dict)   # subtle eye/jaw refinement applied ({} = none)
     lens_pull: float = 0.0           # close-range distortion fix strength actually applied (0 = none)
     levels: tuple = (0.0, 1.0)
     skin_ab_before: Optional[tuple] = None
@@ -454,6 +455,7 @@ def retouch(
     data: bytes,
     preset: str = "clean",
     crop: bool = True,
+    face_level: int = 1,
 ) -> tuple[bytes, RetouchReport]:
     """Retouch one photo. Returns (jpeg_bytes, report)."""
     p = PRESETS.get(preset, PRESETS["clean"])
@@ -465,6 +467,8 @@ def retouch(
 
     from .lens import fix_close_distortion
     rgb, report.lens_pull = fix_close_distortion(rgb, face)
+    from .reshape import refine_face
+    rgb, report.reshape = refine_face(rgb, face_level)
 
     rgb, gains = guarded_white_balance(rgb, face)
     report.wb_gains = tuple(round(g, 3) for g in gains)

@@ -24,7 +24,7 @@ def _shrink(data: bytes) -> bytes:
     return buf.getvalue()
 
 
-def render_looks(original: bytes) -> list:
+def render_looks(original: bytes, face_level: int = 1) -> list:
     """[(preset, label, jpeg bytes)] for every preset, from one original photo."""
     small = _shrink(original)
-    return [(name, LABELS[name], retouch(small, preset=name)[0]) for name in PRESETS]
+    return [(name, LABELS[name], retouch(small, preset=name, face_level=face_level)[0]) for name in PRESETS]

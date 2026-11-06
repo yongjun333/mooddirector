@@ -146,7 +146,7 @@ def harmonize(images: list) -> list:
 
 
 def build_carousel(shots: list, preset: str = "clean", shot_type: str = "any",
-                   max_slides: int = MAX_SLIDES) -> tuple:
+                   max_slides: int = MAX_SLIDES, face_level: int = 1) -> tuple:
     """Returns (plan, [jpeg bytes in slide order])."""
     from .ingest import normalize
     shots = [normalize(d) for d in shots]
@@ -155,7 +155,7 @@ def build_carousel(shots: list, preset: str = "clean", shot_type: str = "any",
         return plan, []
     decoded = []
     for s in plan.slides:
-        jpg, _ = retouch(shots[s.index], preset=preset)
+        jpg, _ = retouch(shots[s.index], preset=preset, face_level=face_level)
         decoded.append(np.clip(load_image(jpg) * 255.0 + 0.5, 0, 255).astype(np.uint8))   # uint8 until graded: 4x less RAM
     graded = harmonize(decoded)
     return plan, [encode_jpeg(g) for g in graded]

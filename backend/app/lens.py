@@ -44,7 +44,7 @@ def fix_close_distortion(rgb: np.ndarray, face: Optional[tuple]) -> tuple:
     dx, dy = gx - cx, gy - cy
     u2 = np.clip((dx * dx + dy * dy) / (R * R), 0.0, 1.0)
     scale = 1.0 + k * (1.0 - u2) ** 2             # sample from farther out: the centre shrinks, the rim is untouched
-    patch = cv2.remap(rgb, cx + dx * scale, cy + dy * scale, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
+    patch = np.clip(cv2.remap(rgb, cx + dx * scale, cy + dy * scale, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT), 0.0, 1.0)
     out = rgb.copy()
     out[y0:y1, x0:x1] = patch
     return out, float(k)

@@ -36,6 +36,11 @@ def _store(session, storage, checkin_id: str, kind: str, idx: int, data: bytes) 
                       sha256=hashlib.sha256(data).hexdigest(), size=len(data)))
 
 
+def _level(user) -> int:
+    lv = getattr(user, "face_level", None)
+    return 1 if lv is None else int(lv)
+
+
 def feedback_enabled() -> bool:
     """Coaching card needs the paid vision API: off without a key, or when MOOD_FEEDBACK=off."""
     return bool(os.environ.get("ANTHROPIC_API_KEY")) and os.environ.get("MOOD_FEEDBACK", "on").lower() != "off"
@@ -50,7 +55,7 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
     result = pick_best(shots, shot_type)
     final, fb, fb_failed, skip_fb = None, None, False, False
     if result.verdict == "ok":
-        final, _ = retouch(shots[result.best_index], preset=user.preset)
+        final, _ = retouch(shots[result.best_index], preset=user.preset, face_level=_level(user))
         source = "claude" if feedback_fn is get_feedback else "custom"
 
         def _rules():

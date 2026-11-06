@@ -27,6 +27,7 @@ class User(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
     nickname: Mapped[str] = mapped_column(String(40))
     preset: Mapped[str] = mapped_column(String(20), default="clean")
+    face_level: Mapped[int] = mapped_column(Integer, default=1)                  # 0 off, 1 natural, 2 a little more
     look_chosen: Mapped[bool] = mapped_column(Boolean, default=False)           # picked a look once (A/B on her own photo)
     provider: Mapped[str | None] = mapped_column(String(20), nullable=True)     # kakao | apple | dev
     provider_sub: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -80,7 +81,7 @@ def _add_missing_columns(engine) -> None:
     """create_all never alters existing tables; add the columns introduced after a database was first created."""
     from sqlalchemy import inspect, text
     insp = inspect(engine)
-    wanted = {"checkins": {"skin_hue": "FLOAT"}, "users": {"look_chosen": "BOOLEAN DEFAULT 0"}}
+    wanted = {"checkins": {"skin_hue": "FLOAT"}, "users": {"look_chosen": "BOOLEAN DEFAULT 0", "face_level": "INTEGER DEFAULT 1"}}
     with engine.begin() as conn:
         for table, cols in wanted.items():
             have = {c["name"] for c in insp.get_columns(table)}
