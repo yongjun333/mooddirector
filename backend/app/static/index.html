@@ -189,11 +189,37 @@ function renderResult(c, src){
   $app.innerHTML = `<div class="nav"><button class="link" id="back">← 홈</button></div>
     <img class="hero" alt="보정된 사진" src="${src}">
     <div class="card"><p>${esc(c.message || "이 컷으로 올려도 돼요. 보정까지 끝냈어요.")}</p>${s ? `<p class="sub" style="margin-top:6px">🔥 ${s.current}일 연속</p>` : ""}</div>
+    ${me && !me.look_chosen ? `<div class="card center"><p><b>내 얼굴에 제일 잘 맞는 룩</b>을 한 번만 골라주세요.<br>다음부터는 자동으로 적용돼요.</p><button class="ghost" id="looks">룩 골라보기</button></div>` : ""}
     <a class="btn" id="save" href="${src}" download="moodirector.jpg">사진 저장하기</a>
     <div style="height:4px"></div>
     ${feedbackCard(c)}
     <button class="ghost" id="home">홈으로</button>`;
   document.getElementById("back").onclick = renderHome; document.getElementById("home").onclick = renderHome;
+  const lb = document.getElementById("looks");
+  if (lb) lb.onclick = () => renderLooks(c, src);
+}
+
+async function renderLooks(c, src){
+  $app.innerHTML = `<div class="nav"><button class="link" id="back">← 뒤로</button></div><div class="center" style="padding-top:14vh"><div class="spin"></div><p class="sub">내 사진으로 룩을 만들고 있어요</p></div>`;
+  document.getElementById("back").onclick = () => renderResult(c, src);
+  try {
+    const r = await api(`/v1/me/checkins/${c.id}/looks`);
+    if (!r.ok) throw new Error("x");
+    const { looks } = await r.json();
+    $app.innerHTML = `<div class="nav"><button class="link" id="back">← 뒤로</button></div><h2>제일 마음에 드는 사진을 눌러주세요</h2>
+      <div class="grid" style="grid-template-columns:repeat(2,1fr);gap:10px">${looks.map(l => `<div data-p="${esc(l.preset)}" style="cursor:pointer"><img alt="${esc(l.label)}" src="data:image/jpeg;base64,${l.image_b64}"><p class="center" style="margin:6px 0 0"><b>${esc(l.label)}</b></p></div>`).join("")}</div>
+      <p class="err" id="err"></p>`;
+    document.getElementById("back").onclick = () => renderResult(c, src);
+    document.querySelectorAll("[data-p]").forEach(el => el.onclick = async () => {
+      const fd = new FormData(); fd.append("preset", el.dataset.p); fd.append("checkin_id", c.id);
+      try {
+        const rr = await api("/v1/me/preset", { method: "PUT", body: fd });
+        if (!rr.ok) throw new Error("x");
+        const j = await rr.json(); me.look_chosen = true; me.preset = j.preset;
+        renderResult(c, j.photo_url ? await photoUrl(j.photo_url) : src);
+      } catch(e){ if (e.message !== "login") document.getElementById("err").textContent = "저장하지 못했어요. 다시 눌러볼까요?"; }
+    });
+  } catch(e){ if (e.message !== "login") renderResult(c, src); }
 }
 
 if (token) renderHome(); else renderLogin();

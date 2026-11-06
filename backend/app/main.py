@@ -18,6 +18,7 @@ from sqlalchemy import select
 from .carousel import build_carousel
 from . import auth
 from .checkins import run_checkin, streak
+from .looks import render_looks
 from .ratelimit import RateLimiter
 from .retention import delete_account
 from .db import Checkin, Feedback, Photo, User, make_session_factory
@@ -234,7 +235,8 @@ def _me(s, uid: str) -> User:
 def me(uid: str = Depends(current_user_id)) -> dict:
     with SessionLocal() as s:
         u = _me(s, uid)
-        return {"id": u.id, "nickname": u.nickname, "preset": u.preset, "streak": streak(s, uid)}
+        return {"id": u.id, "nickname": u.nickname, "preset": u.preset, "look_chosen": u.look_chosen,
+                "streak": streak(s, uid)}
 
 
 @app.delete("/v1/me", status_code=204)
@@ -303,3 +305,43 @@ def get_photo(photo_id: str, uid: str = Depends(current_user_id)) -> Response:
         if p is None or p.kind != "final" or p.checkin.user_id != uid:
             raise HTTPException(status_code=404, detail="photo not found")
         return Response(content=storage.get(p.storage_key), media_type="image/jpeg")
+
+
+def _own_checkin(s, uid: str, checkin_id: str) -> Checkin:
+    ck = s.get(Checkin, checkin_id)
+    if ck is None or ck.user_id != uid or ck.verdict != "ok":
+        raise HTTPException(status_code=404, detail="check-in not found")
+    return ck
+
+
+@app.get("/v1/me/checkins/{checkin_id}/looks")
+def looks(checkin_id: str, uid: str = Depends(paid_user)) -> dict:
+    """The check-in's best photo rendered in every look, to let her pick one."""
+    with SessionLocal() as s:
+        ck = _own_checkin(s, uid, checkin_id)
+        orig = next(p for p in ck.photos if p.kind == "original" and p.idx == ck.best_index)
+        data = storage.get(orig.storage_key)
+    return {"looks": [{"preset": n, "label": lab, "image_b64": base64.b64encode(img).decode("ascii")}
+                      for n, lab, img in render_looks(data)]}
+
+
+@app.put("/v1/me/preset")
+def set_preset(preset: str = Form(...), checkin_id: str = Form(""), uid: str = Depends(paid_user)) -> dict:
+    """Save her look. With a checkin_id the finished photo of that check-in is re-made in the chosen look."""
+    if preset not in PRESETS:
+        raise HTTPException(status_code=422, detail=f"unknown preset '{preset}', use one of {sorted(PRESETS)}")
+    with SessionLocal() as s:
+        u = _me(s, uid)
+        u.preset, u.look_chosen = preset, True
+        photo_url = None
+        if checkin_id:
+            ck = _own_checkin(s, uid, checkin_id)
+            orig = next(p for p in ck.photos if p.kind == "original" and p.idx == ck.best_index)
+            final, _ = retouch(storage.get(orig.storage_key), preset=preset)
+            fp = next(p for p in ck.photos if p.kind == "final")
+            storage.put(fp.storage_key, final)
+            import hashlib
+            fp.sha256, fp.size = hashlib.sha256(final).hexdigest(), len(final)
+            photo_url = f"/v1/photos/{fp.id}"
+        s.commit()
+        return {"preset": preset, "look_chosen": True, "photo_url": photo_url}

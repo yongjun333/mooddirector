@@ -5,7 +5,7 @@ import os
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, create_engine
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 
@@ -27,6 +27,7 @@ class User(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
     nickname: Mapped[str] = mapped_column(String(40))
     preset: Mapped[str] = mapped_column(String(20), default="clean")
+    look_chosen: Mapped[bool] = mapped_column(Boolean, default=False)           # picked a look once (A/B on her own photo)
     provider: Mapped[str | None] = mapped_column(String(20), nullable=True)     # kakao | apple | dev
     provider_sub: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
