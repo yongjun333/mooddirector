@@ -65,7 +65,7 @@ def test_validation_rejects_thin_or_rule_breaking(raw):
 
 
 def test_prompt_carries_the_product_rules():
-    for needle in ("점수", "팔로워", "체형", "딱 1개"):
+    for needle in ("점수", "팔로워", "체형", "고칠 점 1개"):
         assert needle in SYSTEM
 
 

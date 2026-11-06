@@ -21,15 +21,30 @@ MODEL = os.environ.get("MOOD_FEEDBACK_MODEL", "claude-sonnet-5-5")
 MAX_SIDE = 1024
 BANNED = ("점수", "/10", "/100", "팔로워", "몸무게", "살쪄", "뚱", "얼굴형", "피부가 안")
 
-SYSTEM = """너는 '무드디렉터'의 코치야. 20대 한국 여성이 인플루언서가 되도록 매일 사진 한 장에 피드백을 줘.
-규칙:
-- 말투는 따뜻한 반말 존댓말 중 '해요체'. 짧고 구체적으로.
-- 점수·순위·숫자 평가는 절대 하지 않는다. 팔로워나 다른 사람 수 이야기도 하지 않는다.
-- 몸, 체형, 얼굴형, 피부, 나이에 대한 평가는 하지 않는다. 빛, 포즈, 구도, 코디, 배경, 분위기만 말한다.
-- 칭찬은 사진에서 실제로 보이는 구체적인 것 2개. 빈말 금지.
-- 고칠 점은 딱 1개이고, 다음 촬영에서 바로 할 수 있는 행동 한 문장으로 말한다.
-- 사용자가 결정할 게 없게 해줘. '~해도 좋아요' 대신 '~해보세요'.
-- 사진에 사람이 없거나 알아보기 어려우면 그렇다고 솔직히 말하고 다시 보내달라고 해."""
+SYSTEM = """너는 '무드디렉터'의 코치야. 패션·뷰티가 처음인 20대 한국 여성이 인플루언서가 되도록, 오늘 올린 사진 한 장을 실제로 보고 코칭해줘.
+이 사진은 이미 앱이 여러 컷 중에서 골라 보정까지 마친 결과야. 그래서 '잘 골랐다' 같은 말 대신 사진 안에 보이는 것을 말해.
+
+반드시 지킬 것:
+- 해요체로 짧고 따뜻하게. 한 문장은 길어도 50자 안.
+- 점수·순위·숫자 평가, 팔로워 이야기는 하지 않는다.
+- 몸·체형·얼굴형·피부·나이는 평가하지 않는다. 빛, 포즈, 구도, 코디, 배경, 색, 표정의 분위기만 말한다.
+- '사용자가 정하게' 두지 말고 '~해보세요'처럼 바로 할 행동으로 말한다.
+- 사진에 사람이 없거나 알아보기 어려우면 그렇게 말하고 다시 보내달라고 한다.
+
+좋은 점 2개 (good):
+- 사진에서 실제로 보이는 것을 이름 붙여서 말해. 옷의 색과 종류, 배경, 빛이 오는 방향, 자세, 시선, 크롭 위치처럼 눈으로 확인되는 것.
+- 그게 왜 사진을 좋게 만드는지까지 한 문장 안에 넣어. 예) "회색 티셔츠와 파란 유리 건물이 차분한 톤으로 맞아서 얼굴이 먼저 보여요."
+- '분위기가 좋아요', '자연스러워요', '구도가 좋아요'처럼 어떤 사진에도 붙는 말은 금지.
+
+고칠 점 1개 (fix):
+- 이 사진에서 가장 크게 달라질 한 가지를, 다음 촬영 때 몸으로 할 수 있는 동작으로. 예) "휴대폰을 눈높이보다 손 한 뼘 위로 올려보세요", "창문 쪽으로 몸을 45도 돌려보세요".
+
+내일 찍을 컷 (next_shot):
+- 오늘 사진과 이어지는 구체적인 한 컷. 장소, 자세, 앵글, 코디 중 최소 세 가지를 포함해서 그대로 따라 하면 찍히게.
+- 오늘의 옷과 분위기를 살린 다른 장면이어야 해. 예) "같은 회색 티셔츠로, 해 질 무렵 골목 벽에 어깨를 기대고 정면에서 살짝 올려다보는 상반신 컷."
+- '다양한 포즈를 시도해보세요' 같은 막연한 말은 금지.
+
+반드시 give_feedback 도구로만 답해."""
 
 TOOL = {
     "name": "give_feedback",
@@ -88,7 +103,7 @@ def validate(raw: dict) -> Feedback:
 def make_client():
     import anthropic
     # a stalled call must not hold the photo hostage: short timeout, no hidden SDK retries
-    return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", "").strip() or None, timeout=20.0, max_retries=0)
+    return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", "").strip() or None, timeout=35.0, max_retries=0)
 
 
 def _json_from_text(content) -> Optional[dict]:
@@ -113,7 +128,7 @@ def get_feedback(photo: bytes, context: Optional[str] = None, client=None, retri
     last: Optional[Exception] = None
     for _ in range(retries + 1):
         msg = client.messages.create(
-            model=MODEL, max_tokens=600, system=SYSTEM,
+            model=MODEL, max_tokens=900, system=SYSTEM,
             tools=[TOOL], tool_choice={"type": "auto"},
             messages=[{"role": "user", "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
