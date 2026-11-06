@@ -26,7 +26,7 @@ from .ratelimit import RateLimiter
 from .retention import delete_account
 from .db import Checkin, Feedback, Photo, User, make_session_factory
 from .storage import LocalStorage
-from .feedback import get_feedback
+from .feedback import MODEL, get_feedback
 from .retouch import PRESETS, retouch
 from .selection import FACE_RATIO, pick_best
 
@@ -81,7 +81,12 @@ def index() -> FileResponse:
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "presets": sorted(PRESETS)}
+    key = os.environ.get("ANTHROPIC_API_KEY", "")
+    return {"status": "ok", "presets": sorted(PRESETS),
+            # enough to diagnose a mis-pasted key without revealing it
+            "feedback": {"enabled": feedback_enabled(), "key_set": bool(key.strip()),
+                         "key_format_ok": key.strip().startswith("sk-ant-"),
+                         "key_has_stray_whitespace": key != key.strip(), "model": MODEL}}
 
 
 @app.post("/v1/retouch", dependencies=[Depends(paid_user)])

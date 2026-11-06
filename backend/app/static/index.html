@@ -244,7 +244,7 @@ function feedbackCard(c){
     ${f.good.map(g => `<div class="good"><b>✓</b><span>${esc(g)}</span></div>`).join("")}
     <div class="fix"><b>다음엔</b> ${esc(f.fix)}</div>
     <p class="sub" style="margin-top:12px">내일 제안 · ${esc(f.next_shot)}</p>
-    ${location.hash === "#debug" ? `<p class="sub" style="opacity:.5">출처: ${esc(f.source || "?")}</p>` : ""}</div>`;
+    ${location.hash === "#debug" ? `<p class="sub" style="opacity:.5">출처: ${esc(f.source || "?")}${f.note ? " · " + esc(f.note) : ""}</p>` : ""}</div>`;
 }
 
 function renderResult(c, src){

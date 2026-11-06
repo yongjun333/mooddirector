@@ -5,6 +5,7 @@ Kept free of FastAPI so it can be tested directly and moved into a worker later.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 from datetime import date, datetime, timedelta
 from typing import Callable, Optional
@@ -36,6 +37,9 @@ def _store(session, storage, checkin_id: str, kind: str, idx: int, data: bytes) 
                       sha256=hashlib.sha256(data).hexdigest(), size=len(data)))
 
 
+log = logging.getLogger("moodirector.feedback")
+
+
 def _level(user) -> int:
     lv = getattr(user, "face_level", None)
     return 1 if lv is None else int(lv)
@@ -58,8 +62,11 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
         final, _ = retouch(shots[result.best_index], preset=user.preset, face_level=_level(user))
         source = "claude" if feedback_fn is get_feedback else "custom"
 
-        def _rules():
-            nonlocal source
+        note = None
+
+        def _rules(why=None):
+            nonlocal source, note
+            note = why
             source = "rules"
             return rule_feedback(result.scores[result.best_index], goal or None, shot_type, today_kst(now).toordinal())
 
@@ -68,9 +75,10 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
         else:
             try:                                 # feedback must never block the photo she came for
                 fb = feedback_fn(final, goal or None)
-            except Exception:
+            except Exception as exc:
                 if feedback_fn is get_feedback:
-                    fb = _rules()                # model call failed: still give her a card
+                    log.warning("feedback model call failed: %s: %s", type(exc).__name__, str(exc)[:300])
+                    fb = _rules(f"{type(exc).__name__}: {str(exc)[:160]}")   # model call failed: still give her a card
                 else:
                     fb_failed = True
     hue = None
@@ -93,7 +101,7 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
         elif fb_failed:
             session.add(Feedback(checkin_id=ck.id, status="failed", content={}))
         else:
-            session.add(Feedback(checkin_id=ck.id, status="ok", content={**fb.as_dict(), "source": source}))
+            session.add(Feedback(checkin_id=ck.id, status="ok", content={**fb.as_dict(), "source": source, **({"note": note} if note else {})}))
     session.commit()
     return ck
 
