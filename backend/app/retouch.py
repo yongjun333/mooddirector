@@ -69,6 +69,7 @@ class RetouchReport:
     noise_before: float = 0.0
     denoised: bool = False
     skin_smoothed: bool = False
+    lens_pull: float = 0.0           # close-range distortion fix strength actually applied (0 = none)
     levels: tuple = (0.0, 1.0)
     skin_ab_before: Optional[tuple] = None
     skin_ab_after: Optional[tuple] = None
@@ -454,6 +455,9 @@ def retouch(
 
     face = detect_face(rgb)
     report.face_found = face is not None
+
+    from .lens import fix_close_distortion
+    rgb, report.lens_pull = fix_close_distortion(rgb, face)
 
     rgb, gains = guarded_white_balance(rgb, face)
     report.wb_gains = tuple(round(g, 3) for g in gains)

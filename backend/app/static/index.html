@@ -234,7 +234,8 @@ function feedbackCard(c){
   return `<div class="card"><span class="tag">오늘의 한마디</span><h2>${esc(f.headline)}</h2>
     ${f.good.map(g => `<div class="good"><b>✓</b><span>${esc(g)}</span></div>`).join("")}
     <div class="fix"><b>다음엔</b> ${esc(f.fix)}</div>
-    <p class="sub" style="margin-top:12px">내일 제안 · ${esc(f.next_shot)}</p></div>`;
+    <p class="sub" style="margin-top:12px">내일 제안 · ${esc(f.next_shot)}</p>
+    ${location.hash === "#debug" ? `<p class="sub" style="opacity:.5">출처: ${esc(f.source || "?")}</p>` : ""}</div>`;
 }
 
 function renderResult(c, src){

@@ -51,7 +51,11 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
     final, fb, fb_failed, skip_fb = None, None, False, False
     if result.verdict == "ok":
         final, _ = retouch(shots[result.best_index], preset=user.preset)
+        source = "claude" if feedback_fn is get_feedback else "custom"
+
         def _rules():
+            nonlocal source
+            source = "rules"
             return rule_feedback(result.scores[result.best_index], goal or None, shot_type, today_kst(now).toordinal())
 
         if feedback_fn is get_feedback and not feedback_enabled():
@@ -84,7 +88,7 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
         elif fb_failed:
             session.add(Feedback(checkin_id=ck.id, status="failed", content={}))
         else:
-            session.add(Feedback(checkin_id=ck.id, status="ok", content=fb.as_dict()))
+            session.add(Feedback(checkin_id=ck.id, status="ok", content={**fb.as_dict(), "source": source}))
     session.commit()
     return ck
 
