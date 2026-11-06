@@ -264,9 +264,10 @@ async function renderLooks(c, src){
   try {
     const r = await api(`/v1/me/checkins/${c.id}/looks`);
     if (!r.ok) throw new Error("x");
-    const { looks } = await r.json();
-    $app.innerHTML = `<div class="nav"><button class="link" id="back">← 뒤로</button></div><h2>제일 마음에 드는 사진을 눌러주세요</h2>
-      <div class="grid" style="grid-template-columns:repeat(2,1fr);gap:10px">${looks.map(l => `<div data-p="${esc(l.preset)}" style="cursor:pointer"><img alt="${esc(l.label)}" src="data:image/jpeg;base64,${l.image_b64}"><p class="center" style="margin:6px 0 0"><b>${esc(l.label)}</b></p></div>`).join("")}</div>
+    const { looks, recommended } = await r.json();
+    looks.sort((a, b) => (b.preset === recommended) - (a.preset === recommended));
+    $app.innerHTML = `<div class="nav"><button class="link" id="back">← 뒤로</button></div><h2>제일 마음에 드는 사진을 눌러주세요</h2>${recommended ? `<p class="sub">사진이 쌓여서, 어울릴 만한 룩에 추천 표시를 해뒀어요.</p>` : ""}
+      <div class="grid" style="grid-template-columns:repeat(2,1fr);gap:10px">${looks.map(l => `<div data-p="${esc(l.preset)}" style="cursor:pointer"><img alt="${esc(l.label)}" src="data:image/jpeg;base64,${l.image_b64}"><p class="center" style="margin:6px 0 0"><b>${esc(l.label)}</b>${l.preset === recommended ? ` <span class="tag">추천</span>` : ""}</p></div>`).join("")}</div>
       <p class="err" id="err"></p>`;
     document.getElementById("back").onclick = () => renderResult(c, src);
     document.querySelectorAll("[data-p]").forEach(el => el.onclick = async () => {

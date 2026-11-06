@@ -21,6 +21,7 @@ from .carousel import build_carousel
 from . import auth
 from .checkins import feedback_enabled, run_checkin, streak
 from .looks import render_looks
+from .tone import recommend
 from .ratelimit import RateLimiter
 from .retention import delete_account
 from .db import Checkin, Feedback, Photo, User, make_session_factory
@@ -337,7 +338,11 @@ def looks(checkin_id: str, uid: str = Depends(paid_user)) -> dict:
         data = storage.get(orig.storage_key)
     with heavy:
         rendered = render_looks(data)
-    return {"looks": [{"preset": n, "label": lab, "image_b64": base64.b64encode(img).decode("ascii")}
+    with SessionLocal() as s:
+        hues = [h for h in s.scalars(select(Checkin.skin_hue).where(
+            Checkin.user_id == uid, Checkin.verdict == "ok").order_by(Checkin.created_at.desc()).limit(30))]
+    rec = recommend(hues)
+    return {"recommended": rec["preset"] if rec else None, "looks": [{"preset": n, "label": lab, "image_b64": base64.b64encode(img).decode("ascii")}
                       for n, lab, img in rendered]}
 
 

@@ -15,6 +15,8 @@ from sqlalchemy.orm import Session
 
 from .db import Checkin, Feedback, Photo, User
 from .ingest import normalize
+from .tone import skin_hue
+from .retouch import load_image
 from .feedback import get_feedback
 from .retouch import retouch
 from .selection import pick_best
@@ -55,9 +57,15 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
                 fb = feedback_fn(final, goal or None)
             except Exception:
                 fb_failed = True
+    hue = None
+    if result.verdict == "ok":
+        try:
+            hue = skin_hue(load_image(shots[result.best_index]))
+        except Exception:
+            hue = None                           # a failed measurement must never block the photo
     ck = Checkin(user_id=user.id, local_date=today_kst(now), goal=goal, verdict=result.verdict,
                  retake_reason=result.retake_reason, best_index=result.best_index,
-                 selection=result.as_dict())
+                 selection=result.as_dict(), skin_hue=hue)
     session.add(ck)
     session.flush()
     for i, data in enumerate(shots):

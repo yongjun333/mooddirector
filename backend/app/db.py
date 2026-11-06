@@ -5,7 +5,7 @@ import os
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, create_engine
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 
@@ -45,6 +45,7 @@ class Checkin(Base):
     retake_reason: Mapped[str | None] = mapped_column(String(20), nullable=True)
     best_index: Mapped[int] = mapped_column(Integer, default=0)
     selection: Mapped[dict] = mapped_column(JSON, default=dict)         # per-shot scores, internal only
+    skin_hue: Mapped[float | None] = mapped_column(Float, nullable=True)  # Lab hue of her skin in the best shot (look recommendation)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     user: Mapped[User] = relationship(back_populates="checkins")
     photos: Mapped[list["Photo"]] = relationship(back_populates="checkin", cascade="all, delete-orphan")
@@ -75,6 +76,19 @@ class Feedback(Base):
     checkin: Mapped[Checkin] = relationship(back_populates="feedback")
 
 
+def _add_missing_columns(engine) -> None:
+    """create_all never alters existing tables; add the columns introduced after a database was first created."""
+    from sqlalchemy import inspect, text
+    insp = inspect(engine)
+    wanted = {"checkins": {"skin_hue": "FLOAT"}, "users": {"look_chosen": "BOOLEAN DEFAULT 0"}}
+    with engine.begin() as conn:
+        for table, cols in wanted.items():
+            have = {c["name"] for c in insp.get_columns(table)}
+            for name, ddl in cols.items():
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+
+
 def make_session_factory(url: str | None = None) -> sessionmaker:
     url = url or os.environ.get("DATABASE_URL", "sqlite:///moodirector.db")
     kw = {"connect_args": {"check_same_thread": False}} if url.startswith("sqlite") else {}
@@ -94,4 +108,5 @@ def make_session_factory(url: str | None = None) -> sessionmaker:
             cur.execute("PRAGMA busy_timeout=30000")
             cur.close()
     Base.metadata.create_all(engine)
+    _add_missing_columns(engine)
     return sessionmaker(engine, expire_on_commit=False, class_=Session)
