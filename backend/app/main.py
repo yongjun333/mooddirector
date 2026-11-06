@@ -330,14 +330,21 @@ def set_preset(preset: str = Form(...), checkin_id: str = Form(""), uid: str = D
     """Save her look. With a checkin_id the finished photo of that check-in is re-made in the chosen look."""
     if preset not in PRESETS:
         raise HTTPException(status_code=422, detail=f"unknown preset '{preset}', use one of {sorted(PRESETS)}")
-    with SessionLocal() as s:
-        u = _me(s, uid)
-        u.preset, u.look_chosen = preset, True
-        photo_url = None
+    photo_url = None
+    final = None
+    with SessionLocal() as s:                         # read first, then render with NO transaction open
+        _me(s, uid)
         if checkin_id:
             ck = _own_checkin(s, uid, checkin_id)
             orig = next(p for p in ck.photos if p.kind == "original" and p.idx == ck.best_index)
-            final, _ = retouch(storage.get(orig.storage_key), preset=preset)
+            okey = orig.storage_key
+    if checkin_id:
+        final, _ = retouch(storage.get(okey), preset=preset)
+    with SessionLocal() as s:                         # short write: only now take the lock
+        u = _me(s, uid)
+        u.preset, u.look_chosen = preset, True
+        if final is not None:
+            ck = _own_checkin(s, uid, checkin_id)
             fp = next(p for p in ck.photos if p.kind == "final")
             storage.put(fp.storage_key, final)
             import hashlib

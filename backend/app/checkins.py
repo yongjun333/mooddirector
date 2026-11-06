@@ -34,7 +34,16 @@ def _store(session, storage, checkin_id: str, kind: str, idx: int, data: bytes) 
 def run_checkin(session: Session, storage, user: User, shots: list, goal: str = "",
                 shot_type: str = "any", now: Optional[datetime] = None,
                 feedback_fn: Callable = get_feedback) -> Checkin:
+    # All slow work (pick, retouch, LLM) happens BEFORE the first write, so the SQLite write lock is held only for
+    # the few milliseconds of inserts and never blocks other requests.
     result = pick_best(shots, shot_type)
+    final, fb, fb_failed = None, None, False
+    if result.verdict == "ok":
+        final, _ = retouch(shots[result.best_index], preset=user.preset)
+        try:                                     # feedback must never block the photo she came for
+            fb = feedback_fn(final, goal or None)
+        except Exception:
+            fb_failed = True
     ck = Checkin(user_id=user.id, local_date=today_kst(now), goal=goal, verdict=result.verdict,
                  retake_reason=result.retake_reason, best_index=result.best_index,
                  selection=result.as_dict())
@@ -42,14 +51,12 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
     session.flush()
     for i, data in enumerate(shots):
         _store(session, storage, ck.id, "original", i, data)
-    if result.verdict == "ok":
-        final, _ = retouch(shots[result.best_index], preset=user.preset)
+    if final is not None:
         _store(session, storage, ck.id, "final", 0, final)
-        try:                                     # feedback must never block the photo she came for
-            fb = feedback_fn(final, goal or None)
-            session.add(Feedback(checkin_id=ck.id, status="ok", content=fb.as_dict()))
-        except Exception:
+        if fb_failed:
             session.add(Feedback(checkin_id=ck.id, status="failed", content={}))
+        else:
+            session.add(Feedback(checkin_id=ck.id, status="ok", content=fb.as_dict()))
     session.commit()
     return ck
 

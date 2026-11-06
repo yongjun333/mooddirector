@@ -81,6 +81,17 @@ def make_session_factory(url: str | None = None) -> sessionmaker:
     if url in ("sqlite://", "sqlite:///:memory:"):
         from sqlalchemy.pool import StaticPool
         kw["poolclass"] = StaticPool
+    if url.startswith("sqlite") and url not in ("sqlite://", "sqlite:///:memory:"):
+        kw["connect_args"]["timeout"] = 30            # wait for a competing writer instead of failing at once
     engine = create_engine(url, **kw)
+    if url.startswith("sqlite") and "poolclass" not in kw:
+        from sqlalchemy import event
+
+        @event.listens_for(engine, "connect")
+        def _pragmas(dbapi, _):                       # WAL: readers never block the writer, and vice versa
+            cur = dbapi.cursor()
+            cur.execute("PRAGMA journal_mode=WAL")
+            cur.execute("PRAGMA busy_timeout=30000")
+            cur.close()
     Base.metadata.create_all(engine)
     return sessionmaker(engine, expire_on_commit=False, class_=Session)
