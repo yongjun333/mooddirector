@@ -92,13 +92,30 @@ def _shrink(data: bytes) -> bytes:
     return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes()
 
 
+def _as_list(v) -> list:
+    """The model sometimes sends the two praises as one string or as a longer list; coerce instead of failing."""
+    import json
+    if isinstance(v, str):
+        try:
+            j = json.loads(v)
+            if isinstance(j, list):
+                v = j
+        except ValueError:
+            pass
+    if isinstance(v, str):
+        v = [x.strip(" -•\t") for x in v.split("\n") if x.strip(" -•\t")]
+    return [str(x).strip() for x in v][:2] if isinstance(v, (list, tuple)) else []
+
+
 def validate(raw: dict) -> Feedback:
     """Reject answers that break the product rules instead of showing them to the user."""
-    try:
-        fb = Feedback(str(raw["headline"]).strip(), [str(x).strip() for x in raw["good"]],
-                      str(raw["fix"]).strip(), str(raw["next_shot"]).strip())
-    except (KeyError, TypeError) as exc:
-        raise ValueError("incomplete feedback") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"incomplete feedback: not an object ({type(raw).__name__})")
+    inner = raw.get("input") if isinstance(raw.get("input"), dict) else raw
+    missing = [k for k in ("headline", "good", "fix", "next_shot") if k not in inner]
+    if missing:
+        raise ValueError(f"incomplete feedback: missing {missing}, got {sorted(inner)[:8]}")
+    fb = Feedback(str(inner["headline"]).strip(), _as_list(inner["good"]), str(inner["fix"]).strip(), str(inner["next_shot"]).strip())
     if len(fb.good) != 2 or not all(fb.good) or not fb.headline or not fb.fix or not fb.next_shot:
         raise ValueError("feedback is thin")
     text = " ".join([fb.headline, *fb.good, fb.fix, fb.next_shot])

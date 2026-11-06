@@ -80,3 +80,12 @@ def test_api_feedback_unavailable_and_bad_type(photo, monkeypatch):
     monkeypatch.setattr(main, "get_feedback", boom)
     assert client.post("/v1/feedback", files={"file": ("a.jpg", photo, "image/jpeg")}).status_code == 503
     assert client.post("/v1/feedback", files={"file": ("a.txt", b"x", "text/plain")}).status_code == 415
+
+
+def test_validate_coerces_loose_model_output_and_names_missing_keys():
+    ok = validate({**GOOD, "good": "- 첫 번째 구체적인 칭찬이에요\n- 두 번째 구체적인 칭찬이에요"})
+    assert len(ok.good) == 2
+    ok2 = validate({"input": GOOD})
+    assert ok2.fix == GOOD["fix"]
+    with pytest.raises(ValueError, match="missing"):
+        validate({"headline": "x"})
