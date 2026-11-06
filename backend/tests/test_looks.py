@@ -56,3 +56,34 @@ def test_db_storage_roundtrip_and_url_normalizing():
         st.get("a/b.jpg")
     assert normalize_url("postgres://u:p@h/db") == "postgresql+psycopg://u:p@h/db"
     assert normalize_url("sqlite:///x.db") == "sqlite:///x.db"
+
+
+def test_r2_storage_with_stub_client():
+    import pytest
+    from app.storage import R2Storage
+
+    class NoKey(Exception):
+        response = {"Error": {"Code": "NoSuchKey"}}
+
+    class Stub:
+        def __init__(self): self.d = {}
+        def put_object(self, Bucket, Key, Body, ContentType): self.d[(Bucket, Key)] = Body
+        def get_object(self, Bucket, Key):
+            if (Bucket, Key) not in self.d: raise NoKey()
+            import io
+            return {"Body": io.BytesIO(self.d[(Bucket, Key)])}
+        def delete_object(self, Bucket, Key): self.d.pop((Bucket, Key), None)
+
+    st = R2Storage(client=Stub(), bucket="b")
+    st.put("k", b"x"); assert st.get("k") == b"x"
+    st.delete("k"); st.delete("k")
+    with pytest.raises(FileNotFoundError):
+        st.get("k")
+
+
+def test_make_storage_prefers_r2_when_configured(monkeypatch):
+    from app import storage
+    for v, val in zip(storage.R2_VARS, ("acc", "id", "secret", "bucket")):
+        monkeypatch.setenv(v, val)
+    monkeypatch.delenv("PHOTO_STORE", raising=False)
+    assert isinstance(storage.make_storage(None), storage.R2Storage)
