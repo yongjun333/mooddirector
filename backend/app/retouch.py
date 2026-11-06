@@ -22,7 +22,7 @@ from PIL import Image, ImageOps
 from .skin import skin_mask, smooth_skin
 
 ASSETS = os.path.join(os.path.dirname(__file__), "assets")
-MAX_SIDE = 2048
+MAX_SIDE = 1600
 TARGET_RATIO = 4 / 5  # width / height, Instagram portrait feed
 SKIN_STRENGTH = 0.75  # how much of the skin evening/softening is applied inside the face mask
 

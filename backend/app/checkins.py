@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .db import Checkin, Feedback, Photo, User
+from .ingest import normalize
 from .feedback import get_feedback
 from .retouch import retouch
 from .selection import pick_best
@@ -42,6 +43,7 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
                 feedback_fn: Callable = get_feedback) -> Checkin:
     # All slow work (pick, retouch, LLM) happens BEFORE the first write, so the SQLite write lock is held only for
     # the few milliseconds of inserts and never blocks other requests.
+    shots = [normalize(d) for d in shots]
     result = pick_best(shots, shot_type)
     final, fb, fb_failed, skip_fb = None, None, False, False
     if result.verdict == "ok":

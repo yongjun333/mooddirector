@@ -119,20 +119,25 @@ def plan_carousel(shots: list, shot_type: str = "any", max_slides: int = MAX_SLI
     return CarouselPlan(slides, left_out, scores)
 
 
+def _f32(im):
+    return im.astype(np.float32) / 255.0 if im.dtype == np.uint8 else im
+
+
 def harmonize(images: list) -> list:
     """Pull every slide a part of the way toward the set's median brightness and colour, so the grid looks like one shoot."""
     if len(images) < 2:
-        return images
-    labs = [_to_lab(im) for im in images]
-    stats = np.array([[l[..., 0].mean(), l[..., 1].mean(), l[..., 2].mean()] for l in labs])
+        return [_f32(i) for i in images]
+    # Lab one slide at a time: holding every slide's Lab copy at once cost ~100 MB per slide.
+    stats = np.array([(lab[..., 0].mean(), lab[..., 1].mean(), lab[..., 2].mean())
+                      for lab in (_to_lab(im) for im in images)])
     target = np.median(stats, axis=0)
     out = []
-    for im, lab, st in zip(images, labs, stats):
+    for im, st in zip(images, stats):
         d = target - st
         dL = float(np.clip(d[0] * HARMONY["L"], -MAX_SHIFT["L"], MAX_SHIFT["L"]))
         da = float(np.clip(d[1] * HARMONY["ab"], -MAX_SHIFT["ab"], MAX_SHIFT["ab"]))
         db = float(np.clip(d[2] * HARMONY["ab"], -MAX_SHIFT["ab"], MAX_SHIFT["ab"]))
-        lab = lab.copy()
+        lab = _to_lab(_f32(im))
         lab[..., 0] = np.clip(lab[..., 0] + dL, 0, 100)
         lab[..., 1] += da
         lab[..., 2] += db
@@ -143,12 +148,14 @@ def harmonize(images: list) -> list:
 def build_carousel(shots: list, preset: str = "clean", shot_type: str = "any",
                    max_slides: int = MAX_SLIDES) -> tuple:
     """Returns (plan, [jpeg bytes in slide order])."""
+    from .ingest import normalize
+    shots = [normalize(d) for d in shots]
     plan = plan_carousel(shots, shot_type, max_slides)
     if not plan.slides:
         return plan, []
     decoded = []
     for s in plan.slides:
         jpg, _ = retouch(shots[s.index], preset=preset)
-        decoded.append(load_image(jpg))
+        decoded.append(np.clip(load_image(jpg) * 255.0 + 0.5, 0, 255).astype(np.uint8))   # uint8 until graded: 4x less RAM
     graded = harmonize(decoded)
     return plan, [encode_jpeg(g) for g in graded]

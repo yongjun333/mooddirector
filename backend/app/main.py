@@ -7,6 +7,7 @@ synchronous form here is for the MVP prototype and for tests.
 from __future__ import annotations
 
 import base64
+import threading
 import json
 import os
 from typing import List
@@ -40,6 +41,7 @@ login_limiter = RateLimiter(10, 60)                 # per client address, per mi
 checkin_limiter = RateLimiter(20, 24 * 3600)        # per user, per day (retakes count)
 paid_limiter = RateLimiter(40, 24 * 3600)           # per user, per day: stateless pick/retouch/carousel/feedback
 storage = LocalStorage()
+heavy = threading.BoundedSemaphore(1)
 
 
 def current_user_id(authorization: str = Header(default="")) -> str:
@@ -86,7 +88,8 @@ async def retouch_photo(
         raise HTTPException(status_code=422, detail="empty file")
 
     try:
-        out, report = retouch(data, preset=preset, crop=crop)
+        with heavy:   # one heavy image job at a time keeps the 512 MB instance alive
+            out, report = retouch(data, preset=preset, crop=crop)
     except Exception as exc:  # corrupt / non-decodable image
         raise HTTPException(status_code=422, detail="could not read this image") from exc
 
@@ -124,14 +127,16 @@ async def pick_photo(
         shots.append(data)
 
     try:
-        result = pick_best(shots, shot_type)
+        with heavy:   # one heavy image job at a time keeps the 512 MB instance alive
+            result = pick_best(shots, shot_type)
     except Exception as exc:
         raise HTTPException(status_code=422, detail="could not read one of the images") from exc
 
     body = result.as_dict()
     body["photo_jpeg_b64"] = None
     if result.verdict == "ok":
-        out, report = retouch(shots[result.best_index], preset=preset)
+        with heavy:   # one heavy image job at a time keeps the 512 MB instance alive
+            out, report = retouch(shots[result.best_index], preset=preset)
         body["photo_jpeg_b64"] = base64.b64encode(out).decode("ascii")
         body["retouch"] = report.as_dict()
     return body
@@ -163,7 +168,8 @@ async def carousel(
             raise HTTPException(status_code=422, detail="empty file")
         shots.append(data)
     try:
-        plan, photos = build_carousel(shots, preset=preset, shot_type=shot_type, max_slides=max_slides)
+        with heavy:   # one heavy image job at a time keeps the 512 MB instance alive
+            plan, photos = build_carousel(shots, preset=preset, shot_type=shot_type, max_slides=max_slides)
     except Exception as exc:
         raise HTTPException(status_code=422, detail="could not read one of the images") from exc
     body = plan.as_dict()
@@ -280,7 +286,8 @@ async def create_checkin(files: List[UploadFile] = File(...), goal: str = Form("
     with SessionLocal() as s:
         user = _me(s, uid)
         try:
-            ck = run_checkin(s, storage, user, shots, goal, shot_type)
+            with heavy:   # one heavy image job at a time keeps the 512 MB instance alive
+                ck = run_checkin(s, storage, user, shots, goal, shot_type)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="could not read one of the images") from exc
         body = _checkin_body(ck)
@@ -321,8 +328,10 @@ def looks(checkin_id: str, uid: str = Depends(paid_user)) -> dict:
         ck = _own_checkin(s, uid, checkin_id)
         orig = next(p for p in ck.photos if p.kind == "original" and p.idx == ck.best_index)
         data = storage.get(orig.storage_key)
+    with heavy:
+        rendered = render_looks(data)
     return {"looks": [{"preset": n, "label": lab, "image_b64": base64.b64encode(img).decode("ascii")}
-                      for n, lab, img in render_looks(data)]}
+                      for n, lab, img in rendered]}
 
 
 @app.put("/v1/me/preset")
@@ -339,7 +348,8 @@ def set_preset(preset: str = Form(...), checkin_id: str = Form(""), uid: str = D
             orig = next(p for p in ck.photos if p.kind == "original" and p.idx == ck.best_index)
             okey = orig.storage_key
     if checkin_id:
-        final, _ = retouch(storage.get(okey), preset=preset)
+        with heavy:   # one heavy image job at a time keeps the 512 MB instance alive
+            final, _ = retouch(storage.get(okey), preset=preset)
     with SessionLocal() as s:                         # short write: only now take the lock
         u = _me(s, uid)
         u.preset, u.look_chosen = preset, True
