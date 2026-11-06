@@ -6,6 +6,7 @@ synchronous form here is for the MVP prototype and for tests.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import threading
 import json
@@ -42,6 +43,17 @@ checkin_limiter = RateLimiter(20, 24 * 3600)        # per user, per day (retakes
 paid_limiter = RateLimiter(40, 24 * 3600)           # per user, per day: stateless pick/retouch/carousel/feedback
 storage = LocalStorage()
 heavy = threading.BoundedSemaphore(1)
+
+
+def _locked(fn, *a, **k):
+    with heavy:                                     # one heavy image job at a time keeps the 512 MB instance alive
+        return fn(*a, **k)
+
+
+async def run_heavy(fn, *a, **k):
+    """Run CPU-heavy image work off the event loop. On the free plan's slice of a CPU a check-in takes 30+ s;
+    done inline it froze /health, and Render killed the instance for failing health checks."""
+    return await asyncio.to_thread(_locked, fn, *a, **k)
 
 
 def current_user_id(authorization: str = Header(default="")) -> str:
@@ -88,8 +100,7 @@ async def retouch_photo(
         raise HTTPException(status_code=422, detail="empty file")
 
     try:
-        with heavy:   # one heavy image job at a time keeps the 512 MB instance alive
-            out, report = retouch(data, preset=preset, crop=crop)
+        out, report = await run_heavy(retouch, data, preset=preset, crop=crop)
     except Exception as exc:  # corrupt / non-decodable image
         raise HTTPException(status_code=422, detail="could not read this image") from exc
 
@@ -127,16 +138,14 @@ async def pick_photo(
         shots.append(data)
 
     try:
-        with heavy:   # one heavy image job at a time keeps the 512 MB instance alive
-            result = pick_best(shots, shot_type)
+        result = await run_heavy(pick_best, shots, shot_type)
     except Exception as exc:
         raise HTTPException(status_code=422, detail="could not read one of the images") from exc
 
     body = result.as_dict()
     body["photo_jpeg_b64"] = None
     if result.verdict == "ok":
-        with heavy:   # one heavy image job at a time keeps the 512 MB instance alive
-            out, report = retouch(shots[result.best_index], preset=preset)
+        out, report = await run_heavy(retouch, shots[result.best_index], preset=preset)
         body["photo_jpeg_b64"] = base64.b64encode(out).decode("ascii")
         body["retouch"] = report.as_dict()
     return body
@@ -168,8 +177,7 @@ async def carousel(
             raise HTTPException(status_code=422, detail="empty file")
         shots.append(data)
     try:
-        with heavy:   # one heavy image job at a time keeps the 512 MB instance alive
-            plan, photos = build_carousel(shots, preset=preset, shot_type=shot_type, max_slides=max_slides)
+        plan, photos = await run_heavy(build_carousel, shots, preset=preset, shot_type=shot_type, max_slides=max_slides)
     except Exception as exc:
         raise HTTPException(status_code=422, detail="could not read one of the images") from exc
     body = plan.as_dict()
@@ -286,8 +294,7 @@ async def create_checkin(files: List[UploadFile] = File(...), goal: str = Form("
     with SessionLocal() as s:
         user = _me(s, uid)
         try:
-            with heavy:   # one heavy image job at a time keeps the 512 MB instance alive
-                ck = run_checkin(s, storage, user, shots, goal, shot_type)
+            ck = await run_heavy(run_checkin, s, storage, user, shots, goal, shot_type)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="could not read one of the images") from exc
         body = _checkin_body(ck)
@@ -348,8 +355,7 @@ def set_preset(preset: str = Form(...), checkin_id: str = Form(""), uid: str = D
             orig = next(p for p in ck.photos if p.kind == "original" and p.idx == ck.best_index)
             okey = orig.storage_key
     if checkin_id:
-        with heavy:   # one heavy image job at a time keeps the 512 MB instance alive
-            final, _ = retouch(storage.get(okey), preset=preset)
+        final, _ = _locked(retouch, storage.get(okey), preset=preset)
     with SessionLocal() as s:                         # short write: only now take the lock
         u = _me(s, uid)
         u.preset, u.look_chosen = preset, True
