@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from .db import Checkin, Feedback, Photo, User
 from .ingest import normalize
 from .tone import skin_hue
+from .rules_feedback import rule_feedback
 from .retouch import load_image
 from .feedback import get_feedback
 from .retouch import retouch
@@ -50,13 +51,19 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
     final, fb, fb_failed, skip_fb = None, None, False, False
     if result.verdict == "ok":
         final, _ = retouch(shots[result.best_index], preset=user.preset)
+        def _rules():
+            return rule_feedback(result.scores[result.best_index], goal or None, shot_type, today_kst(now).toordinal())
+
         if feedback_fn is get_feedback and not feedback_enabled():
-            skip_fb = True                       # no key: don't wait on a call that cannot succeed
+            fb = _rules()                        # no key: measurement-based card, nothing to wait for
         else:
             try:                                 # feedback must never block the photo she came for
                 fb = feedback_fn(final, goal or None)
             except Exception:
-                fb_failed = True
+                if feedback_fn is get_feedback:
+                    fb = _rules()                # model call failed: still give her a card
+                else:
+                    fb_failed = True
     hue = None
     if result.verdict == "ok":
         try:

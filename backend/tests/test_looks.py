@@ -31,7 +31,7 @@ def test_preset_validation_and_isolation(client, shots):
     assert client.put("/v1/me/preset", data={"preset": "clean", "checkin_id": c["id"]}, headers=h2).status_code == 404
 
 
-def test_feedback_is_skipped_without_api_key(client, shots, monkeypatch):
+def test_card_comes_from_measurements_without_api_key(client, shots, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     from app import main
     from app.checkins import run_checkin
@@ -40,4 +40,5 @@ def test_feedback_is_skipped_without_api_key(client, shots, monkeypatch):
     assert client.get("/v1/me", headers=h).json()["feedback_enabled"] is False
     r = client.post("/v1/me/checkins", files=[("files", ("a.jpg", shots["sharp"], "image/jpeg"))], headers=h)
     body = r.json()
-    assert r.status_code == 201 and body["verdict"] == "ok" and body["feedback"] is None and body["feedback_status"] is None
+    assert r.status_code == 201 and body["verdict"] == "ok"
+    assert body["feedback"] is not None and body["feedback_status"] == "ok"          # measurement-based card, no key needed
