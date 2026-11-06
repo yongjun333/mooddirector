@@ -13,7 +13,7 @@ from PIL import Image
 from .retouch import PRESETS, load_image, retouch
 
 LABELS = {"clean": "깔끔하게", "warm_film": "따뜻한 필름", "cool_mute": "차분한 쿨톤", "soft_bright": "화사하게"}
-PREVIEW_SIDE = 900
+PREVIEW_SIDE = 600          # a phone screen shows 2 columns; 900 px cost 2.3x the time for no visible gain
 
 
 def _shrink(data: bytes) -> bytes:

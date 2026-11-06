@@ -44,6 +44,7 @@ checkin_limiter = RateLimiter(20, 24 * 3600)        # per user, per day (retakes
 paid_limiter = RateLimiter(40, 24 * 3600)           # per user, per day: stateless pick/retouch/carousel/feedback
 storage = LocalStorage()
 heavy = threading.BoundedSemaphore(1)
+_looks_cache: dict = {}
 
 
 def _locked(fn, *a, **k):
@@ -336,8 +337,13 @@ def looks(checkin_id: str, uid: str = Depends(paid_user)) -> dict:
         ck = _own_checkin(s, uid, checkin_id)
         orig = next(p for p in ck.photos if p.kind == "original" and p.idx == ck.best_index)
         data = storage.get(orig.storage_key)
-    with heavy:
-        rendered = render_looks(data)
+    rendered = _looks_cache.get(checkin_id)
+    if rendered is None:                              # opening the picker twice costs nothing the second time
+        with heavy:
+            rendered = render_looks(data)
+        _looks_cache[checkin_id] = rendered
+        while len(_looks_cache) > 12:
+            _looks_cache.pop(next(iter(_looks_cache)))
     with SessionLocal() as s:
         hues = [h for h in s.scalars(select(Checkin.skin_hue).where(
             Checkin.user_id == uid, Checkin.verdict == "ok").order_by(Checkin.created_at.desc()).limit(30))]
