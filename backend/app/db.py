@@ -5,7 +5,7 @@ import os
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint, create_engine
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, UniqueConstraint, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 
@@ -77,11 +77,26 @@ class Feedback(Base):
     checkin: Mapped[Checkin] = relationship(back_populates="feedback")
 
 
+class Blob(Base):
+    """Photo bytes kept in the database, so photos survive redeploys on hosts with an ephemeral disk."""
+    __tablename__ = "blobs"
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+def normalize_url(url: str) -> str:
+    """Hosted Postgres hands out postgres:// or postgresql:// URLs; SQLAlchemy needs the psycopg driver named."""
+    for old in ("postgres://", "postgresql://"):
+        if url.startswith(old):
+            return "postgresql+psycopg://" + url[len(old):]
+    return url
+
+
 def _add_missing_columns(engine) -> None:
     """create_all never alters existing tables; add the columns introduced after a database was first created."""
     from sqlalchemy import inspect, text
     insp = inspect(engine)
-    wanted = {"checkins": {"skin_hue": "FLOAT"}, "users": {"look_chosen": "BOOLEAN DEFAULT 0", "face_level": "INTEGER DEFAULT 1"}}
+    wanted = {"checkins": {"skin_hue": "FLOAT"}, "users": {"look_chosen": "BOOLEAN DEFAULT FALSE", "face_level": "INTEGER DEFAULT 1"}}
     with engine.begin() as conn:
         for table, cols in wanted.items():
             have = {c["name"] for c in insp.get_columns(table)}
@@ -91,13 +106,15 @@ def _add_missing_columns(engine) -> None:
 
 
 def make_session_factory(url: str | None = None) -> sessionmaker:
-    url = url or os.environ.get("DATABASE_URL", "sqlite:///moodirector.db")
+    url = normalize_url((url or os.environ.get("DATABASE_URL", "").strip() or "sqlite:///moodirector.db"))
     kw = {"connect_args": {"check_same_thread": False}} if url.startswith("sqlite") else {}
     if url in ("sqlite://", "sqlite:///:memory:"):
         from sqlalchemy.pool import StaticPool
         kw["poolclass"] = StaticPool
     if url.startswith("sqlite") and url not in ("sqlite://", "sqlite:///:memory:"):
         kw["connect_args"]["timeout"] = 30            # wait for a competing writer instead of failing at once
+    if not url.startswith("sqlite"):
+        kw.update(pool_pre_ping=True, pool_recycle=300)   # serverless Postgres drops idle connections
     engine = create_engine(url, **kw)
     if url.startswith("sqlite") and "poolclass" not in kw:
         from sqlalchemy import event

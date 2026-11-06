@@ -42,3 +42,17 @@ def test_card_comes_from_measurements_without_api_key(client, shots, monkeypatch
     body = r.json()
     assert r.status_code == 201 and body["verdict"] == "ok"
     assert body["feedback"] is not None and body["feedback_status"] == "ok"          # measurement-based card, no key needed
+
+
+def test_db_storage_roundtrip_and_url_normalizing():
+    import pytest
+    from app.db import make_session_factory, normalize_url
+    from app.storage import DbStorage
+    st = DbStorage(make_session_factory("sqlite://"))
+    st.put("a/b.jpg", b"123"); st.put("a/b.jpg", b"456")
+    assert st.get("a/b.jpg") == b"456"
+    st.delete("a/b.jpg"); st.delete("a/b.jpg")
+    with pytest.raises(FileNotFoundError):
+        st.get("a/b.jpg")
+    assert normalize_url("postgres://u:p@h/db") == "postgresql+psycopg://u:p@h/db"
+    assert normalize_url("sqlite:///x.db") == "sqlite:///x.db"

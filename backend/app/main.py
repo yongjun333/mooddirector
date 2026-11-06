@@ -25,7 +25,7 @@ from .tone import recommend
 from .ratelimit import RateLimiter
 from .retention import delete_account
 from .db import Checkin, Feedback, Photo, User, make_session_factory
-from .storage import LocalStorage
+from .storage import make_storage
 from .feedback import MODEL, get_feedback
 from .retouch import PRESETS, retouch
 from .selection import FACE_RATIO, pick_best
@@ -42,7 +42,7 @@ SessionLocal = make_session_factory()
 login_limiter = RateLimiter(10, 60)                 # per client address, per minute
 checkin_limiter = RateLimiter(20, 24 * 3600)        # per user, per day (retakes count)
 paid_limiter = RateLimiter(40, 24 * 3600)           # per user, per day: stateless pick/retouch/carousel/feedback
-storage = LocalStorage()
+storage = make_storage(SessionLocal)
 heavy = threading.BoundedSemaphore(1)
 _looks_cache: dict = {}
 
