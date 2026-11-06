@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from typing import Callable, Optional
@@ -56,8 +57,10 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
                 feedback_fn: Callable = get_feedback) -> Checkin:
     # All slow work (pick, retouch, LLM) happens BEFORE the first write, so the SQLite write lock is held only for
     # the few milliseconds of inserts and never blocks other requests.
+    t0 = time.time()
     shots = [normalize(d) for d in shots]
     result = pick_best(shots, shot_type)
+    t_pick = time.time()
     final, fb, fb_failed, skip_fb = None, None, False, False
     if result.verdict == "ok":
         source = "claude" if feedback_fn is get_feedback else "custom"
@@ -67,6 +70,7 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
         pool = ThreadPoolExecutor(max_workers=1) if use_model else None
         fut = pool.submit(feedback_fn, shots[result.best_index], goal or None) if pool else None
         final, _ = retouch(shots[result.best_index], preset=user.preset, face_level=_level(user))
+        t_retouch = time.time()
 
         note = None
 
@@ -109,6 +113,8 @@ def run_checkin(session: Session, storage, user: User, shots: list, goal: str = 
         else:
             session.add(Feedback(checkin_id=ck.id, status="ok", content={**fb.as_dict(), "source": source, **({"note": note} if note else {})}))
     session.commit()
+    log.info("checkin timing: pick+normalize %.1fs, retouch %.1fs, store+db %.1fs, total %.1fs (shots=%d)",
+             t_pick - t0, (locals().get('t_retouch', t_pick) - t_pick), time.time() - locals().get('t_retouch', t_pick), time.time() - t0, len(shots))
     return ck
 
 
