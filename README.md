@@ -3,12 +3,13 @@
 대충 찍은 사진을 피드용(4:5 JPEG)으로 바꿔주는 보정 엔진과 업로드 API.
 
 ## 구조
+- `backend/app/skin.py` — 얼굴 피부 마스크(FaceMesh, 눈·눈썹·입술·머리카락 제외) + 주파수 분리 피부 보정(모공·수염 자국은 줄이되 질감 일부 유지). 로컬 대비·선명화는 피부에서 약화
 - `backend/app/retouch.py` — 보정 파이프라인 (WB → 레벨 → 노출 → 피부톤 앵커 → 로컬 대비 → 프리셋 → 4:5 크롭 → 선명도)
 - `backend/app/selection.py` — 여러 컷 중 베스트 선별 (선명도·눈 감김·얼굴 크기/잘림·노출, 판정과 다시 찍기 사유)
 - `backend/app/carousel.py` — 캐러셀: 표지 선정, 비슷한 컷 제거(다양성), 가로·세로 프레이밍 교차 순서, 세트 단위 색·밝기 통일
 - `backend/app/db.py`, `checkins.py`, `storage.py`, `feedback.py` — 사용자·체크인·사진·피드백 저장(SQLAlchemy, 기본 SQLite / `DATABASE_URL`로 Postgres), 일일 체크인 흐름과 연속 일수, 비전 모델 피드백
 - `backend/app/main.py` — FastAPI (`POST /v1/retouch`, `POST /v1/pick`, `POST /v1/carousel`, `GET /health`)
-- `backend/tests/` — 단위·API 테스트 71개
+- `backend/tests/` — 단위·API 테스트 79개
 - `backend/make_samples.py`, `backend/compare.py` — 샘플 생성, 전후 비교 이미지(`out/`)
 
 ## 실행

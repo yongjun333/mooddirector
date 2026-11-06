@@ -19,9 +19,12 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
+from .skin import skin_mask, smooth_skin
+
 ASSETS = os.path.join(os.path.dirname(__file__), "assets")
 MAX_SIDE = 2048
 TARGET_RATIO = 4 / 5  # width / height, Instagram portrait feed
+SKIN_STRENGTH = 0.75  # how much of the skin evening/softening is applied inside the face mask
 
 
 # --------------------------------------------------------------------------- presets
@@ -38,10 +41,10 @@ class Preset:
 
 
 PRESETS = {
-    "clean": Preset("clean", 0.0, 0.0, 1.05, 0.25, 0.00, 0.52),
-    "warm_film": Preset("warm_film", 3.5, 0.8, 0.98, 0.30, 0.025, 0.50),
-    "cool_mute": Preset("cool_mute", -3.0, -0.5, 0.88, 0.28, 0.02, 0.50),
-    "soft_bright": Preset("soft_bright", 1.0, 0.3, 0.95, 0.15, 0.03, 0.58),
+    "clean": Preset("clean", 0.0, 0.0, 1.10, 0.34, 0.00, 0.58),
+    "warm_film": Preset("warm_film", 5.0, 1.0, 1.00, 0.38, 0.035, 0.56),
+    "cool_mute": Preset("cool_mute", -4.5, -0.8, 0.86, 0.36, 0.03, 0.56),
+    "soft_bright": Preset("soft_bright", 1.5, 0.4, 0.98, 0.20, 0.04, 0.63),
 }
 
 
@@ -65,6 +68,7 @@ class RetouchReport:
     median_after: float = 0.0
     noise_before: float = 0.0
     denoised: bool = False
+    skin_smoothed: bool = False
     levels: tuple = (0.0, 1.0)
     skin_ab_before: Optional[tuple] = None
     skin_ab_after: Optional[tuple] = None
@@ -207,11 +211,24 @@ def auto_levels(rgb: np.ndarray) -> tuple[np.ndarray, tuple]:
     lo = float(np.percentile(luma, 0.5))
     hi = float(np.percentile(luma, 99.7))
     lo = min(lo, 0.22)
-    hi = max(hi, 0.86)
+    hi = max(hi, 0.92)
     if lo < 0.015 and hi > 0.97:
         return rgb, (0.0, 1.0)
     out = np.clip((rgb - lo) / max(hi - lo, 1e-3), 0.0, 1.0)
     return out, (round(lo, 3), round(hi, 3))
+
+
+def roll_off(rgb: np.ndarray, knee: float = 0.80) -> np.ndarray:
+    """Soft shoulder on luma above `knee` so bright shirts, walls and skin highlights keep detail instead of clipping.
+
+    Scales all channels by the same ratio, so hue does not shift.
+    """
+    luma = _luma(rgb)
+    over = np.maximum(luma - knee, 0.0)
+    span = 1.0 - knee
+    mapped = np.where(luma > knee, knee + span * (1.0 - np.exp(-over / span)) * 0.97, luma)
+    ratio = mapped / np.maximum(luma, 1e-4)
+    return np.clip(rgb * ratio[..., None], 0.0, 1.0)
 
 
 def _metering_median(rgb: np.ndarray, face: Optional[tuple]) -> float:
@@ -297,13 +314,14 @@ def skin_anchor(rgb: np.ndarray, face: Optional[tuple], strength: float = 0.75) 
     return out, before, _skin_lab(out, face)
 
 
-def local_contrast(rgb: np.ndarray, amount: float = 0.35) -> np.ndarray:
+def local_contrast(rgb: np.ndarray, amount: float = 0.35, skin: Optional[np.ndarray] = None) -> np.ndarray:
     """Gentle CLAHE on L, blended in. Adds depth without the crunchy HDR look."""
     lab = _to_lab(rgb)
     l8 = np.clip(lab[..., 0] * 255.0 / 100.0, 0, 255).astype(np.uint8)
     clahe = cv2.createCLAHE(clipLimit=1.6, tileGridSize=(6, 6))
     l_new = clahe.apply(l8).astype(np.float32) * 100.0 / 255.0
-    lab[..., 0] = lab[..., 0] * (1 - amount) + l_new * amount
+    amt = amount if skin is None else amount * (1.0 - 0.75 * skin)      # contrast on skin makes pores pop
+    lab[..., 0] = lab[..., 0] * (1 - amt) + l_new * amt
     return _from_lab(lab)
 
 
@@ -380,7 +398,7 @@ def crop_to_ratio(rgb: np.ndarray, face: Optional[tuple], ratio: float = TARGET_
     return rgb[y0:y1, x0:x1], box
 
 
-def sharpen(rgb: np.ndarray, amount: float = 0.45) -> np.ndarray:
+def sharpen(rgb: np.ndarray, amount: float = 0.45, skin: Optional[np.ndarray] = None) -> np.ndarray:
     """Unsharp mask on luma only, radius scaled to resolution, with a noise-aware threshold."""
     h, w = rgb.shape[:2]
     radius = max(0.8, min(h, w) / 1400.0 * 1.2)
@@ -389,7 +407,8 @@ def sharpen(rgb: np.ndarray, amount: float = 0.45) -> np.ndarray:
     blur = cv2.GaussianBlur(l, (0, 0), radius)
     detail = l - blur
     detail = np.where(np.abs(detail) < 0.6, 0.0, detail)  # skip pure noise / skin micro-texture
-    lab[..., 0] = np.clip(l + amount * detail, 0.0, 100.0)
+    amt = amount if skin is None else amount * (1.0 - 0.85 * skin)
+    lab[..., 0] = np.clip(l + amt * detail, 0.0, 100.0)
     return _from_lab(lab)
 
 
@@ -429,15 +448,21 @@ def retouch(
         report.skin_ab_before = tuple(round(v, 1) for v in sk_before)
         report.skin_ab_after = tuple(round(v, 1) for v in sk_after) if sk_after else None
 
-    rgb = local_contrast(rgb)
+    mask = skin_mask(rgb)
+    report.skin_smoothed = mask is not None
+    rgb = smooth_skin(rgb, mask, strength=SKIN_STRENGTH)
+    rgb = local_contrast(rgb, 0.30, mask)
     rgb = apply_preset(rgb, p, face)
+    rgb = roll_off(rgb)
 
     if crop:
+        if mask is not None:
+            mask = crop_to_ratio(mask[..., None].repeat(3, axis=2), face)[0][..., 0]
         rgb, box = crop_to_ratio(rgb, face)
         report.crop_box = tuple(int(v) for v in box)
     else:
         report.crop_box = (0, 0, rgb.shape[1], rgb.shape[0])
 
-    rgb = sharpen(rgb)
+    rgb = sharpen(rgb, 0.45, mask)
     report.size_out = (rgb.shape[1], rgb.shape[0])
     return encode_jpeg(rgb), report
