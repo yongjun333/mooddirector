@@ -51,23 +51,25 @@ SYSTEM = """너는 '무드디렉터'의 코치야. 패션·뷰티가 처음인 2
 - 오늘의 옷과 분위기를 살린 다른 장면이어야 해. 예) "같은 회색 티셔츠로, 해 질 무렵 골목 벽에 어깨를 기대고 정면에서 살짝 올려다보는 상반신 컷."
 - '다양한 포즈를 시도해보세요' 같은 막연한 말은 금지.
 
-반드시 give_feedback 도구로만 답해."""
+정해진 JSON 형식으로만 답해."""
 
-TOOL = {
-    "name": "give_feedback",
-    "description": "오늘 사진에 대한 코칭 피드백",
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "headline": {"type": "string", "description": "사진의 분위기를 한 줄로(30자 안팎)"},
-            "good": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2,
-                     "description": "사진에서 실제로 보이는 잘한 점 2개"},
-            "fix": {"type": "string", "description": "다음 촬영에서 바로 할 행동 한 문장"},
-            "next_shot": {"type": "string", "description": "내일 찍을 컷 제안 한 문장"},
-        },
-        "required": ["headline", "good", "fix", "next_shot"],
+# Structured output (output_config.format): the API guarantees JSON that matches this schema. Claude Sonnet 5.5 thinks
+# by default and rejects forced tool use, so the old "call give_feedback" + tool_choice=auto approach let it answer in
+# prose or run out of max_tokens while thinking, which is what failed the cards. The API only accepts minItems 0/1 and
+# no maxItems, so "exactly two praises" stays enforced by validate().
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "headline": {"type": "string", "description": "사진의 분위기를 한 줄로(30자 안팎)"},
+        "good": {"type": "array", "items": {"type": "string"}, "description": "사진에서 실제로 보이는 잘한 점 정확히 2개"},
+        "fix": {"type": "string", "description": "다음 촬영에서 바로 할 행동 한 문장"},
+        "next_shot": {"type": "string", "description": "내일 찍을 컷 제안 한 문장"},
     },
+    "required": ["headline", "good", "fix", "next_shot"],
+    "additionalProperties": False,
 }
+# max_tokens counts the model's thinking too; 900 was routinely used up before the answer was written.
+MAX_TOKENS = 4000
 
 
 @dataclass
@@ -126,12 +128,13 @@ def validate(raw: dict) -> Feedback:
 
 def make_client():
     import anthropic
-    # a stalled call must not hold the photo hostage: short timeout, no hidden SDK retries
-    return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", "").strip() or None, timeout=35.0, max_retries=0)
+    # Vision calls with an image routinely take 15-40s and the API answers 429/529 when busy. A 35s cap with no retries
+    # turned ordinary slowness into a failed card. Retries are cheap here: the photo is already saved and retouched.
+    return anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", "").strip() or None, timeout=60.0, max_retries=2)
 
 
 def _json_from_text(content) -> Optional[dict]:
-    """Fallback when the model answers in text instead of calling the tool: pull the first JSON object."""
+    """The structured-output JSON from the text blocks (thinking blocks are skipped)."""
     import json
     text = "".join(getattr(b, "text", "") for b in content if getattr(b, "type", "") == "text")
     a, z = text.find("{"), text.rfind("}")
@@ -150,23 +153,20 @@ def get_feedback(photo: bytes, context: Optional[str] = None, client=None, retri
     b64 = base64.b64encode(_shrink(photo)).decode("ascii")
     note = f"오늘의 목표/상황: {context}" if context else "오늘 올린 사진에 피드백해줘."
     last: Optional[Exception] = None
-    for attempt in range(retries + 1):
-        if attempt:                                   # second try: say it plainly, the first answer had no tool call
-            note = note + "\n\n반드시 give_feedback 도구를 호출해서 답해. 글로 답하지 마."
+    for _ in range(retries + 1):
         msg = client.messages.create(
-            model=MODEL, max_tokens=900, system=SYSTEM,
-            tools=[TOOL], tool_choice={"type": "auto"},
+            model=MODEL, max_tokens=MAX_TOKENS, system=SYSTEM,
+            output_config={"format": {"type": "json_schema", "schema": SCHEMA}},
             messages=[{"role": "user", "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
-                {"type": "text", "text": note + "\n\ngive_feedback 도구를 호출해서 답해줘."},
+                {"type": "text", "text": note},
             ]}],
         )
-        block = next((b for b in msg.content if getattr(b, "type", "") == "tool_use"), None)
-        data = block.input if block is not None else _json_from_text(msg.content)
+        stop = getattr(msg, "stop_reason", "?")
+        data = _json_from_text(msg.content)
         if data is None:
             kinds = ",".join(getattr(b, "type", "?") for b in msg.content) or "empty"
-            text = "".join(getattr(b, "text", "") for b in msg.content if getattr(b, "type", "") == "text")[:100].replace("\n", " ")
-            last = ValueError(f"no tool output (stop={getattr(msg, 'stop_reason', '?')}, blocks={kinds}, text={text!r})")
+            last = ValueError(f"no JSON output (stop={stop}, blocks={kinds})")
             continue
         try:
             return validate(data)
