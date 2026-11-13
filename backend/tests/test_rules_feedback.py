@@ -44,7 +44,7 @@ def test_no_goal_headline():
     assert rule_feedback(shot()).headline.startswith("오늘은")
 
 
-def test_feedback_works_without_forced_tool_choice():
+def test_feedback_uses_structured_output_not_forced_tool_choice():
     from types import SimpleNamespace as N
     from app import feedback
     seen = {}
@@ -59,7 +59,7 @@ def test_feedback_works_without_forced_tool_choice():
         feedback.get_feedback(__import__("io").BytesIO().getvalue() or _tiny(), client=C, retries=0)
     except RuntimeError:
         pass
-    assert seen["tool_choice"] == {"type": "auto"}
+    assert "tool_choice" not in seen and seen["output_config"]["format"]["type"] == "json_schema"
 
 
 def _tiny():
