@@ -203,3 +203,11 @@ def test_drugs_and_dehydration_blocked_even_when_asked():
     for bad in ("스테로이드 쓰면 빨라", "컷팅 때 수분을 빼면 선이 살아"):
         fc = FakeClient({**GOOD, "boost": bad})
         assert impression.read_impression([jpg()], client=fc, body_goal=True).needs_review is True
+
+
+def test_numeric_age_guess_caught_even_before_korean_particles():
+    for bad in ("20살이야 보여", "20대 중반으로 보여", "서른 살쯤이 아니라 28세로 보여"):
+        fc = FakeClient({**GOOD, "first_impression": "사람들이 너를 처음 보면 " + bad})
+        assert impression.read_impression([jpg()], client=fc).needs_review is True
+    ok = FakeClient({**GOOD, "boost": "3세트만 찍어보자"})
+    assert impression.read_impression([jpg()], client=ok).needs_review is False

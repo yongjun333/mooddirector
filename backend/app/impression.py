@@ -96,7 +96,7 @@ SCHEMA = {
 # or guess an age as a number. Everything else, weaknesses included, is allowed when it comes with how to handle it.
 BANNED_ALWAYS = [r"인종", r"민족", r"혼혈", r"흑인", r"백인", r"동양인", r"서양인",
                  r"\d+\s*(kg|킬로|칼로리|kcal)", r"굶", r"단식", r"원푸드", r"스테로이드", r"약물", r"이뇨제", r"수분\s*(을\s*)?(빼|줄이|제한)",
-                 r"\d+\s*(살|세)\b", r"\d+\s*대\s*(초반|중반|후반)"]
+                 r"\d+\s*(살|세(?!트))", r"\d+\s*대\s*(초반|중반|후반)"]
 # Weight and diet only when the person did not ask for body management themselves.
 BANNED_UNASKED = [r"살\s*(을\s*)?빼", r"살이\s*빠지", r"다이어트", r"식단", r"체중", r"몸무게", r"감량"]
 BANNED = re.compile("|".join(BANNED_ALWAYS + BANNED_UNASKED))
