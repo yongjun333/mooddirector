@@ -30,6 +30,10 @@ class User(Base):
     face_level: Mapped[int] = mapped_column(Integer, default=1)                  # 0 off, 1 natural, 2 a little more
     look_chosen: Mapped[bool] = mapped_column(Boolean, default=False)           # picked a look once (A/B on her own photo)
     stage: Mapped[str] = mapped_column(String(10), default="trainee")            # trainee | rookie | rising | star
+    # 나이 확인 결과만 저장, 생년월일은 저장하지 않음 (age.py)
+    age_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    age_method: Mapped[str | None] = mapped_column(String(8), nullable=True)    # self | pass
+    age_review: Mapped[bool] = mapped_column(Boolean, default=False)            # photos read as possibly under age
     provider: Mapped[str | None] = mapped_column(String(20), nullable=True)     # kakao | apple | dev
     provider_sub: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
@@ -112,7 +116,9 @@ def _add_missing_columns(engine) -> None:
     from sqlalchemy import inspect, text
     insp = inspect(engine)
     wanted = {"checkins": {"skin_hue": "FLOAT"}, "users": {"look_chosen": "BOOLEAN DEFAULT FALSE", "face_level": "INTEGER DEFAULT 1",
-                                                  "stage": "VARCHAR(10) DEFAULT 'trainee'"}}
+                                                  "stage": "VARCHAR(10) DEFAULT 'trainee'",
+                                                  "age_verified_at": "TIMESTAMP", "age_method": "VARCHAR(8)",
+                                                  "age_review": "BOOLEAN DEFAULT FALSE"}}
     with engine.begin() as conn:
         for table, cols in wanted.items():
             have = {c["name"] for c in insp.get_columns(table)}

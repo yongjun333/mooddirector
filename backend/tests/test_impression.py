@@ -150,6 +150,8 @@ def client(monkeypatch):
 
 def login(client):
     r = client.post("/v1/auth/login", data={"provider": "dev", "token": "u1", "nickname": "준"})
+    h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert client.post("/v1/me/age", headers=h, data={"birthdate": "1997-07-18"}).status_code == 200
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
@@ -177,8 +179,8 @@ def test_api_retake_and_age_check(client, monkeypatch):
     assert r.status_code == 422 and r.json()["detail"] == {"retake": "face_hidden"}
     _with_answer(monkeypatch, {**GOOD, "possible_minor": True})
     files = [("photos", ("a.jpg", jpg(), "image/jpeg"))]
-    assert client.post("/v1/casting/impression", headers=h, files=files).status_code == 409
-    assert client.post("/v1/casting/impression", headers=h, files=files, data={"age_confirmed": "true"}).status_code == 200
+    r = client.post("/v1/casting/impression", headers=h, files=files)
+    assert r.status_code == 200 and r.json()["age_review"] is True       # adults who look young are not blocked
 
 
 def test_api_rejects_bad_uploads(client):

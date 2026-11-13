@@ -201,6 +201,8 @@ def client(monkeypatch):
 
 def login(client):
     r = client.post("/v1/auth/login", data={"provider": "dev", "token": "u1", "nickname": "준"})
+    h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert client.post("/v1/me/age", headers=h, data={"birthdate": "1997-07-18"}).status_code == 200
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 

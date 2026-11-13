@@ -11,6 +11,7 @@ import base64
 import threading
 import json
 import os
+from datetime import date, datetime, timezone
 from typing import List
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
@@ -18,12 +19,13 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 
 from .carousel import build_carousel
+from . import age as agecheck
 from . import conceptbook
 from .concepts import library
 from .matching import MatchInput, match
 from . import impression
 from . import auth
-from .checkins import _level, feedback_enabled, run_checkin, streak
+from .checkins import _level, feedback_enabled, run_checkin, streak, today_kst
 from .looks import render_looks
 from .tone import recommend
 from .ratelimit import RateLimiter
@@ -71,6 +73,14 @@ def current_user_id(authorization: str = Header(default="")) -> str:
         return auth.decode_token(token)
     except auth.AuthError as exc:
         raise HTTPException(status_code=401, detail="login required") from exc
+
+
+def adult_user(uid: str = Depends(current_user_id)) -> str:
+    """Casting and the concept book are for people whose age check passed (만 19세 이상 at launch)."""
+    with SessionLocal() as s:
+        if _me(s, uid).age_verified_at is None:
+            raise HTTPException(status_code=403, detail={"age_check": "required", "min_age": agecheck.MIN_AGE})
+    return uid
 
 
 def paid_user(uid: str = Depends(current_user_id)) -> str:
@@ -263,7 +273,25 @@ def me(uid: str = Depends(current_user_id)) -> dict:
     with SessionLocal() as s:
         u = _me(s, uid)
         return {"id": u.id, "nickname": u.nickname, "preset": u.preset, "look_chosen": u.look_chosen, "face_level": 1 if u.face_level is None else u.face_level,
-                "feedback_enabled": feedback_enabled(), "streak": streak(s, uid), "stage": u.stage or "trainee"}
+                "feedback_enabled": feedback_enabled(), "streak": streak(s, uid), "stage": u.stage or "trainee",
+                "age_verified": u.age_verified_at is not None, "min_age": agecheck.MIN_AGE}
+
+
+@app.post("/v1/me/age")
+def verify_age(birthdate: date = Form(...), uid: str = Depends(current_user_id)) -> dict:
+    """Self-declared date of birth (phone identity verification comes later). Only the result is kept."""
+    try:
+        agecheck.check(birthdate, today_kst())
+    except agecheck.TooYoung as exc:
+        raise HTTPException(status_code=403, detail={"too_young": True, "min_age": agecheck.MIN_AGE}) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    with SessionLocal() as s:
+        u = _me(s, uid)
+        if u.age_method != "pass":
+            u.age_verified_at, u.age_method = datetime.now(timezone.utc), "self"
+        s.commit()
+        return {"age_verified": True, "method": u.age_method}
 
 
 @app.delete("/v1/me", status_code=204)
@@ -423,7 +451,7 @@ def concepts_match(inp: MatchInput, uid: str = Depends(current_user_id)) -> dict
 
 
 @app.post("/v1/me/conceptbook", status_code=201)
-def create_conceptbook(req: conceptbook.BookRequest, uid: str = Depends(current_user_id)) -> dict:
+def create_conceptbook(req: conceptbook.BookRequest, uid: str = Depends(adult_user)) -> dict:
     with SessionLocal() as s:
         user = _me(s, uid)
         try:
@@ -459,10 +487,10 @@ def set_conceptbook_swatch(index: int = Form(...), uid: str = Depends(current_us
 @app.post("/v1/casting/impression")
 async def casting_impression(photos: List[UploadFile] = File(...), video: UploadFile | None = File(None),
                              syllables_per_second: float | None = Form(None), interview_note: str = Form(""),
-                             age_confirmed: bool = Form(False), body_goal: bool = Form(False),
-                             uid: str = Depends(current_user_id)) -> dict:
+                             body_goal: bool = Form(False), uid: str = Depends(adult_user)) -> dict:
     """First impression from 1-3 profile photos and the 3-second video. Nothing is stored here.
-    When the person may be under age, the reading is held back until the app has confirmed their age."""
+    Only after the age check. If the photos still read as possibly under age, the reading is returned but the account
+    is flagged: a flagged account must pass phone identity verification before the contract (payment)."""
     if not 1 <= len(photos) <= 3 or len(interview_note) > 300:
         raise HTTPException(status_code=422, detail="send 1 to 3 profile photos, note up to 300 characters")
     shots = []
@@ -492,6 +520,12 @@ async def casting_impression(photos: List[UploadFile] = File(...), video: Upload
         raise HTTPException(status_code=422, detail={"retake": exc.problem}) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="could not read one of the images") from exc
-    if reading.possible_minor and not age_confirmed:
-        raise HTTPException(status_code=409, detail={"age_check": True})
-    return reading.as_dict()
+    out = reading.as_dict()
+    if reading.possible_minor:
+        with SessionLocal() as s:
+            u = _me(s, uid)
+            if u.age_method != "pass":
+                u.age_review = True
+                s.commit()
+                out["age_review"] = True
+    return out
