@@ -29,10 +29,12 @@ class User(Base):
     preset: Mapped[str] = mapped_column(String(20), default="clean")
     face_level: Mapped[int] = mapped_column(Integer, default=1)                  # 0 off, 1 natural, 2 a little more
     look_chosen: Mapped[bool] = mapped_column(Boolean, default=False)           # picked a look once (A/B on her own photo)
+    stage: Mapped[str] = mapped_column(String(10), default="trainee")            # trainee | rookie | rising | star
     provider: Mapped[str | None] = mapped_column(String(20), nullable=True)     # kakao | apple | dev
     provider_sub: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     checkins: Mapped[list["Checkin"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    concept_books: Mapped[list["ConceptBook"]] = relationship(cascade="all, delete-orphan")
 
 
 class Checkin(Base):
@@ -77,6 +79,19 @@ class Feedback(Base):
     checkin: Mapped[Checkin] = relationship(back_populates="feedback")
 
 
+class ConceptBook(Base):
+    """One version of a person's concept book. A new version every four weeks (two for a test); old ones are kept."""
+    __tablename__ = "concept_books"
+    __table_args__ = (UniqueConstraint("user_id", "version"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10))                     # test | active | archived
+    content: Mapped[dict] = mapped_column(JSON, default=dict)           # see app.conceptbook.build_content
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    review_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # when the manager rewrites it
+
+
 class Blob(Base):
     """Photo bytes kept in the database, so photos survive redeploys on hosts with an ephemeral disk."""
     __tablename__ = "blobs"
@@ -96,7 +111,8 @@ def _add_missing_columns(engine) -> None:
     """create_all never alters existing tables; add the columns introduced after a database was first created."""
     from sqlalchemy import inspect, text
     insp = inspect(engine)
-    wanted = {"checkins": {"skin_hue": "FLOAT"}, "users": {"look_chosen": "BOOLEAN DEFAULT FALSE", "face_level": "INTEGER DEFAULT 1"}}
+    wanted = {"checkins": {"skin_hue": "FLOAT"}, "users": {"look_chosen": "BOOLEAN DEFAULT FALSE", "face_level": "INTEGER DEFAULT 1",
+                                                  "stage": "VARCHAR(10) DEFAULT 'trainee'"}}
     with engine.begin() as conn:
         for table, cols in wanted.items():
             have = {c["name"] for c in insp.get_columns(table)}
