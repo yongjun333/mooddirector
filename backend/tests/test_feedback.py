@@ -61,7 +61,8 @@ def test_gives_up_after_retries(photo):
     {**GOOD, "good": ["", "x"]},
     {**GOOD, "fix": ""},
     {k: v for k, v in GOOD.items() if k != "next_shot"},
-    {**GOOD, "next_shot": "얼굴형이 갸름해 보여요"},
+    {**GOOD, "next_shot": "3kg만 빼면 선이 살아"},
+    {**GOOD, "next_shot": "인종적으로 이국적이라 유리해"},
 ])
 def test_validation_rejects_thin_or_rule_breaking(raw):
     with pytest.raises(ValueError):
@@ -69,7 +70,7 @@ def test_validation_rejects_thin_or_rule_breaking(raw):
 
 
 def test_prompt_carries_the_product_rules():
-    for needle in ("점수", "팔로워", "체형", "고칠 점 1개"):
+    for needle in ("점수", "팔로워", "솔직하게", "고칠 점 1개"):
         assert needle in SYSTEM
 
 
@@ -93,3 +94,8 @@ def test_validate_coerces_loose_model_output_and_names_missing_keys():
     assert ok2.fix == GOOD["fix"]
     with pytest.raises(ValueError, match="missing"):
         validate({"headline": "x"})
+
+
+def test_body_comments_allowed_with_handling():
+    ok = {**GOOD, "fix": "정면에서 턱선이 넓어 보여. 턱을 당기고 15도 돌려서 찍어봐"}
+    assert validate(ok).fix.startswith("정면")
