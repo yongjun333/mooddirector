@@ -6,18 +6,20 @@ import { ActivityIndicator, View } from "react-native";
 
 import {
   ApiError, createConceptBook, getCandidates, getCasting, getLibrary, readImpression, saveInterview,
-  type Candidate, type ConceptBook, type Interview as Answers, type Library, type Reading,
+  type Candidate, type Candidates as CandidatesResult, type ConceptBook, type GrowthId, type Interview as Answers,
+  type Library, type Reading,
 } from "@/lib/api";
 import { notify } from "@/lib/platform";
 import { useSession } from "@/lib/session";
 import Candidates from "@/casting/Candidates";
 import { EMPTY_INTERVIEW, interviewNote } from "@/casting/data";
+import Growth from "@/casting/Growth";
 import Interview from "@/casting/Interview";
 import Photos, { type ProfileMedia } from "@/casting/Photos";
 import Report from "@/casting/Report";
 import { Contract, Intro, Reading as ReadingScreen, Welcome } from "@/casting/Simple";
 
-type Phase = "loading" | "intro" | "photos" | "interview" | "reading" | "report" | "contract" | "candidates" | "welcome";
+type Phase = "loading" | "intro" | "photos" | "interview" | "reading" | "report" | "contract" | "candidates" | "growth" | "welcome";
 
 const RETAKE: Record<string, string> = {
   no_person: "사람이 안 보여. 얼굴이 나오게 다시 찍어줘.",
@@ -48,7 +50,8 @@ export default function Casting() {
   const [iv, setIv] = useState<Answers>(EMPTY_INTERVIEW);
   const [problem, setProblem] = useState<string | null>(null);
   const [reading, setReading] = useState<Reading | null>(null);
-  const [cands, setCands] = useState<{ list: Candidate[]; testFirst: boolean } | null>(null);
+  const [cands, setCands] = useState<CandidatesResult | null>(null);
+  const [chosen, setChosen] = useState<Candidate | null>(null);
   const [book, setBook] = useState<ConceptBook | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -78,7 +81,7 @@ export default function Casting() {
     setPhase("reading");
     try {
       await saveInterview(iv);
-      setReading(await readImpression(photos, media.video, interviewNote(iv), iv.growth !== "none"));
+      setReading(await readImpression(photos, media.video, interviewNote(iv), false));
       setProblem(null);
       setPhase("report");
     } catch (e) {
@@ -91,7 +94,7 @@ export default function Casting() {
     setBusy(true);
     try {
       const r = await getCandidates();
-      setCands({ list: r.candidates, testFirst: r.test_first });
+      setCands(r);
       setPhase("candidates");
     } catch (e) {
       notify("잠깐", e instanceof ApiError && e.status === 0 ? e.message : "후보를 만들지 못했어요. 다시 시도해 주세요.");
@@ -100,13 +103,20 @@ export default function Casting() {
     }
   }
 
-  async function pick(c: Candidate) {
+  // Picking a concept leads to the manager's growth suggestion; the concept book is written once that is answered.
+  function pick(c: Candidate) {
+    setChosen(c);
+    setPhase("growth");
+  }
+
+  async function finish(growth: GrowthId) {
+    if (!chosen) return;
     setBusy(true);
     try {
       setBook(await createConceptBook({
-        mood: c.mood, genre: c.genre, beauty: c.beauty, beauty_level: c.beauty_level,
-        topics: iv.topics, growth: iv.growth, test: cands?.testFirst ?? false,
-        keep: (reading?.keep ?? []).slice(0, 5), avoid: (reading?.avoid ?? []).slice(0, 5), reason: c.reason.slice(0, 200),
+        mood: chosen.mood, genre: chosen.genre, beauty: chosen.beauty, beauty_level: chosen.beauty_level,
+        topics: iv.topics, growth, test: cands?.test_first ?? false,
+        keep: (reading?.keep ?? []).slice(0, 5), avoid: (reading?.avoid ?? []).slice(0, 5), reason: chosen.reason.slice(0, 200),
       }));
       setPhase("welcome");
     } catch (e) {
@@ -127,8 +137,11 @@ export default function Casting() {
     case "contract": return <Contract onSign={sign} busy={busy} />;
     case "candidates":
       return cands && library ? (
-        <Candidates library={library} candidates={cands.list} testFirst={cands.testFirst} busy={busy} onPick={pick} />
+        <Candidates library={library} candidates={cands.candidates} testFirst={cands.test_first} adapt={cands.adapt}
+          practice={cands.practice} busy={busy} onPick={pick} />
       ) : null;
+    case "growth":
+      return chosen && library ? <Growth library={library} moodId={chosen.mood} busy={busy} onPick={finish} /> : null;
     case "welcome":
       return book ? (
         <Welcome nickname={nickname} moodName={book.mood.name} line={book.mood.line} accent={book.theme.accent} dark={book.theme.dark} onStart={refresh} />

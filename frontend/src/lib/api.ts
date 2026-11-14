@@ -120,20 +120,18 @@ export type ConceptBook = {
 
 // ---- casting meeting types -----------------------------------------------------------------------
 
-export type Level3 = "cold" | "neutral" | "warm";
+export type Ability = "can" | "try" | "cant";
+export type GrowthId = "none" | "muscle" | "lean" | "posture";
 
 export type Interview = {
   ab: { axis: "temperature" | "energy"; picked: -1 | 1 }[];
-  refuse_moods: string[];
-  refuse_beauties: string[];
-  first_impression: Level3 | null;
-  after_close: Level3 | null;
+  abilities: Record<string, Ability>;
+  motivation: string;
   wants_makeup: boolean;
   minutes_per_day: number;
   makeup_experience: boolean;
   topics: string[];
   let_manager_decide: boolean;
-  growth: "none" | "muscle" | "lean" | "posture";
 };
 
 export type Reading = {
@@ -159,6 +157,9 @@ export type Library = {
   moods: { id: string; name: string; line: string; swatches: Swatch[] }[];
   genres: { id: string; name: string }[];
   beauties: { id: string; name: string; focus: string }[];
+  abilities: { id: string; label: string; hard: boolean }[];
+  growth: { id: GrowthId; label: string }[];
+  growth_hint: Record<string, { growth: GrowthId; line: string }>;
 };
 
 // ---- calls -------------------------------------------------------------------------------------------
@@ -216,8 +217,15 @@ export const saveInterview = (iv: Interview) =>
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(iv),
   });
 
-export const getCandidates = () =>
-  request<{ candidates: Candidate[]; test_first: boolean }>("/v1/me/casting/candidates");
+export type Candidates = {
+  candidates: Candidate[];
+  test_first: boolean;
+  adapt: string[];      // how the manager starts around what the person said they cannot do yet
+  practice: string[];   // what the manager turns into small practice missions
+  hard_lines: string[];
+};
+
+export const getCandidates = () => request<Candidates>("/v1/me/casting/candidates");
 
 async function appendFile(fd: FormData, field: string, s: Shot, fallback: string, fallbackType: string) {
   const name = s.fileName ?? fallback;

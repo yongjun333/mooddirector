@@ -9,8 +9,11 @@ import { Bubble, Button, Choice } from "@/lib/ui";
 import { KIND_LABEL } from "./data";
 
 export default function Candidates({
-  library, candidates, testFirst, busy, onPick,
-}: { library: Library; candidates: Candidate[]; testFirst: boolean; busy: boolean; onPick: (c: Candidate) => void }) {
+  library, candidates, testFirst, adapt, practice, busy, onPick,
+}: {
+  library: Library; candidates: Candidate[]; testFirst: boolean; adapt: string[]; practice: string[]; busy: boolean;
+  onPick: (c: Candidate) => void;
+}) {
   const [sel, setSel] = useState(0);
   const chosen = candidates[sel];
   return (
@@ -41,6 +44,13 @@ export default function Candidates({
             </View>
           );
         })}
+        {adapt.length || practice.length ? (
+          <View style={s.plan}>
+            <Text style={s.planTitle}>너한테 맞춰서 이렇게 시작할게</Text>
+            {adapt.map((t) => <Text key={t} style={s.planItem}>• {t}</Text>)}
+            {practice.map((t) => <Text key={t} style={s.planItem}>• 연습: {t}</Text>)}
+          </View>
+        ) : null}
         <Button label="이 컨셉으로 시작" onPress={() => onPick(chosen)} busy={busy} />
       </ScrollView>
     </SafeAreaView>
@@ -53,4 +63,7 @@ const s = StyleSheet.create({
   kicker: { fontSize: 12, letterSpacing: 2, fontWeight: "700", color: colors.ink },
   item: { flexDirection: "row", alignItems: "stretch", gap: 10 },
   swatch: { width: 10, borderRadius: 5 },
+  plan: { backgroundColor: colors.card, borderRadius: 14, padding: 14, gap: 4 },
+  planTitle: { fontSize: 13, fontWeight: "700", color: colors.ink, marginBottom: 2 },
+  planItem: { fontSize: 14, lineHeight: 21, color: colors.ink },
 });
