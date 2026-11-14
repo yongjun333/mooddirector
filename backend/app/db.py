@@ -39,6 +39,7 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     checkins: Mapped[list["Checkin"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     concept_books: Mapped[list["ConceptBook"]] = relationship(cascade="all, delete-orphan")
+    casting: Mapped["CastingProfile | None"] = relationship(cascade="all, delete-orphan", uselist=False)
 
 
 class Checkin(Base):
@@ -94,6 +95,16 @@ class ConceptBook(Base):
     content: Mapped[dict] = mapped_column(JSON, default=dict)           # see app.conceptbook.build_content
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     review_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # when the manager rewrites it
+
+
+class CastingProfile(Base):
+    """What the casting meeting produced, so closing the app mid-meeting costs nothing:
+    the first-impression reading (words only, never the photos) and the interview answers."""
+    __tablename__ = "casting_profiles"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    impression: Mapped[dict | None] = mapped_column(JSON, nullable=True)   # Reading.as_dict() from impression.py
+    interview: Mapped[dict | None] = mapped_column(JSON, nullable=True)    # matching.Interview.model_dump()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
 class Blob(Base):

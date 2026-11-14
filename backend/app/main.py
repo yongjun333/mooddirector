@@ -22,7 +22,8 @@ from .carousel import build_carousel
 from . import age as agecheck
 from . import conceptbook
 from .concepts import library
-from .matching import MatchInput, match
+from .matching import Interview, MatchInput, match
+from . import casting
 from . import impression
 from . import auth
 from .checkins import _level, feedback_enabled, run_checkin, streak, today_kst
@@ -293,7 +294,9 @@ def me(uid: str = Depends(current_user_id)) -> dict:
         u = _me(s, uid)
         return {"id": u.id, "nickname": u.nickname, "preset": u.preset, "look_chosen": u.look_chosen, "face_level": 1 if u.face_level is None else u.face_level,
                 "feedback_enabled": feedback_enabled(), "streak": streak(s, uid), "stage": u.stage or "trainee",
-                "age_verified": u.age_verified_at is not None, "min_age": agecheck.MIN_AGE}
+                "age_verified": u.age_verified_at is not None, "min_age": agecheck.MIN_AGE,
+                "has_conceptbook": conceptbook.current(s, uid) is not None,
+                "has_impression": bool(u.casting and u.casting.impression), "has_interview": bool(u.casting and u.casting.interview)}
 
 
 @app.post("/v1/me/age")
@@ -503,6 +506,32 @@ def set_conceptbook_swatch(index: int = Form(...), uid: str = Depends(current_us
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.get("/v1/me/casting")
+def get_casting(uid: str = Depends(current_user_id)) -> dict:
+    with SessionLocal() as s:
+        _me(s, uid)
+        return casting.body(casting.get(s, uid))
+
+
+@app.put("/v1/me/casting/interview")
+def put_casting_interview(interview: Interview, uid: str = Depends(adult_user)) -> dict:
+    with SessionLocal() as s:
+        _me(s, uid)
+        casting.save_interview(s, uid, interview)
+        return casting.body(casting.get(s, uid))
+
+
+@app.get("/v1/me/casting/candidates")
+def casting_candidates(uid: str = Depends(adult_user)) -> dict:
+    """Three concept candidates from the saved reading and interview (no model call)."""
+    with SessionLocal() as s:
+        _me(s, uid)
+        try:
+            return casting.candidates(casting.get(s, uid))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @app.post("/v1/casting/impression")
 async def casting_impression(photos: List[UploadFile] = File(...), video: UploadFile | None = File(None),
                              syllables_per_second: float | None = Form(None), interview_note: str = Form(""),
@@ -540,6 +569,8 @@ async def casting_impression(photos: List[UploadFile] = File(...), video: Upload
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="could not read one of the images") from exc
     out = reading.as_dict()
+    with SessionLocal() as s:
+        casting.save_impression(s, uid, out)                # words only; the photos are not kept
     if reading.possible_minor:
         with SessionLocal() as s:
             u = _me(s, uid)

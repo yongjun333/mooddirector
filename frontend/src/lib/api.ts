@@ -83,6 +83,9 @@ export type Me = {
   age_verified: boolean;
   min_age: number;
   feedback_enabled: boolean;
+  has_conceptbook: boolean;
+  has_impression: boolean;
+  has_interview: boolean;
 };
 
 export type FeedbackCard = { headline: string; good: string[]; fix: string; next_shot: string };
@@ -113,6 +116,49 @@ export type ConceptBook = {
   beauty: { id: string; name: string; focus: string };
   theme: Swatch;
   growth?: { label: string; habits: string[]; show_now: string };
+};
+
+// ---- casting meeting types -----------------------------------------------------------------------
+
+export type Level3 = "cold" | "neutral" | "warm";
+
+export type Interview = {
+  ab: { axis: "temperature" | "energy"; picked: -1 | 1 }[];
+  refuse_moods: string[];
+  refuse_beauties: string[];
+  first_impression: Level3 | null;
+  after_close: Level3 | null;
+  wants_makeup: boolean;
+  minutes_per_day: number;
+  makeup_experience: boolean;
+  topics: string[];
+  let_manager_decide: boolean;
+  growth: "none" | "muscle" | "lean" | "posture";
+};
+
+export type Reading = {
+  first_impression: string;
+  keep: string[];
+  avoid: string[];
+  boost: string;
+  evidence: string[];
+  possible_minor: boolean;
+  needs_review: boolean;
+};
+
+export type Candidate = {
+  kind: "recommended" | "fits" | "wants" | "next";
+  mood: string;
+  genre: string;
+  beauty: string;
+  beauty_level: "quick" | "full";
+  reason: string;
+};
+
+export type Library = {
+  moods: { id: string; name: string; line: string; swatches: Swatch[] }[];
+  genres: { id: string; name: string }[];
+  beauties: { id: string; name: string; focus: string }[];
 };
 
 // ---- calls -------------------------------------------------------------------------------------------
@@ -160,6 +206,40 @@ export async function getConceptBook(): Promise<ConceptBook | null> {
     throw e;
   }
 }
+
+export const getLibrary = () => request<Library>("/v1/concepts");
+
+export const getCasting = () => request<{ impression: Reading | null; interview: Interview | null }>("/v1/me/casting");
+
+export const saveInterview = (iv: Interview) =>
+  request<unknown>("/v1/me/casting/interview", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(iv),
+  });
+
+export const getCandidates = () =>
+  request<{ candidates: Candidate[]; test_first: boolean }>("/v1/me/casting/candidates");
+
+async function appendFile(fd: FormData, field: string, s: Shot, fallback: string, fallbackType: string) {
+  const name = s.fileName ?? fallback;
+  const type = s.mimeType ?? fallbackType;
+  if (isWeb) fd.append(field, await (await fetch(s.uri)).blob(), name);
+  else fd.append(field, { uri: s.uri, name, type } as unknown as Blob);
+}
+
+/** First impression from 1-3 profile photos and an optional 3-second video. The server keeps only the words. */
+export async function readImpression(photos: Shot[], video: Shot | null, note: string, bodyGoal: boolean): Promise<Reading> {
+  const fd = new FormData();
+  for (const [i, p] of photos.entries()) await appendFile(fd, "photos", p, `profile${i + 1}.jpg`, "image/jpeg");
+  if (video) await appendFile(fd, "video", video, "intro.mp4", "video/mp4");
+  fd.append("interview_note", note);
+  fd.append("body_goal", bodyGoal ? "true" : "false");
+  return request<Reading>("/v1/casting/impression", { method: "POST", body: fd });
+}
+
+export const createConceptBook = (body: Record<string, unknown>) =>
+  request<ConceptBook>("/v1/me/conceptbook", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
 
 export const deleteAccount = () => request<null>("/v1/me", { method: "DELETE" });
 

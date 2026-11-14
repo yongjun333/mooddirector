@@ -43,6 +43,25 @@ export function Bubble({ children }: { children: ReactNode }) {
   );
 }
 
+export function Choice({
+  label, selected, onPress, color = colors.ink, sub,
+}: { label: string; selected: boolean; onPress: () => void; color?: string; sub?: string }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={[s.choice, selected && { borderColor: color, backgroundColor: colors.card }]}
+    >
+      <View style={[s.dot, selected && { backgroundColor: color, borderColor: color }]} />
+      <View style={{ flex: 1 }}>
+        <Text style={s.choiceText}>{label}</Text>
+        {sub ? <Text style={s.choiceSub}>{sub}</Text> : null}
+      </View>
+    </Pressable>
+  );
+}
+
 export function Label({ children }: { children: ReactNode }) {
   return <Text style={s.label}>{children}</Text>;
 }
@@ -58,4 +77,11 @@ const s = StyleSheet.create({
   },
   bubbleText: { fontSize: 15, lineHeight: 23, color: colors.ink },
   label: { fontSize: 12, fontWeight: "700", color: colors.sub },
+  choice: {
+    minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 10,
+    borderRadius: 14, borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.bg,
+  },
+  dot: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: "#A1A1AA" },
+  choiceText: { fontSize: 15, fontWeight: "600", color: colors.ink },
+  choiceSub: { fontSize: 12, color: colors.sub, marginTop: 2 },
 });

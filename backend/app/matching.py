@@ -15,9 +15,9 @@ from __future__ import annotations
 import math
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from .concepts import BEAUTIES, GENRES, MOODS
+from .concepts import BEAUTIES, GENRES, GROWTH, MOODS
 
 Temperature = Literal["cold", "neutral", "warm"]
 Level = Literal["low", "mid", "high"]
@@ -55,6 +55,14 @@ class Interview(BaseModel):
     makeup_experience: bool = True
     topics: list[str] = Field(default_factory=list, max_length=3)
     let_manager_decide: bool = False                   # "모르겠어요, 정해주세요"
+    growth: str = "none"                               # 성장 목표 (체형·자세), kept so the concept book can be written after a restart
+
+    @field_validator("growth")
+    @classmethod
+    def _known_growth(cls, v: str) -> str:
+        if v not in GROWTH:
+            raise ValueError(f"unknown growth '{v}'")
+        return v
 
 
 class MatchInput(BaseModel):
