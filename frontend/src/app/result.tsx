@@ -1,9 +1,9 @@
 // 베스트 컷: the shot the manager picked, retouched, with the manager's feedback.
 import { router } from "expo-router";
-import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { photoSource } from "@/lib/api";
+import { AuthImage } from "@/lib/AuthImage";
 import { getLastResult } from "@/lib/lastResult";
 import { colors, space } from "@/lib/theme";
 import { Bubble, Button, Card, Label } from "@/lib/ui";
@@ -27,7 +27,7 @@ export default function Result() {
         <Text style={s.kicker}>{r.verdict === "retake" ? "다시 찍기" : "베스트 컷"}</Text>
 
         {r.photo_url && (
-          <Image source={photoSource(r.photo_url)} style={s.photo} accessibilityLabel="매니저가 고르고 보정한 사진" />
+          <AuthImage path={r.photo_url} style={s.photo} label="매니저가 고르고 보정한 사진" />
         )}
 
         {r.message && <Bubble>{r.message}</Bubble>}

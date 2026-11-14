@@ -2,10 +2,11 @@
 // The real conversation (아침 "오늘의 연출", 저녁 리마인드) needs a manager-chat API; this is its first step.
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { Image, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { listCheckins, photoSource, type Checkin } from "@/lib/api";
+import { listCheckins, type Checkin } from "@/lib/api";
+import { AuthImage } from "@/lib/AuthImage";
 import { setLastResult } from "@/lib/lastResult";
 import { useSession } from "@/lib/session";
 import { colors, space, STAGE_LABEL } from "@/lib/theme";
@@ -55,7 +56,7 @@ export default function Manager() {
         {today ? (
           <>
             <Bubble>{name}, 오늘 촬영 끝났어. 고른 컷 다시 볼래?</Bubble>
-            {today.photo_url && <Image source={photoSource(today.photo_url)} style={s.photo} accessibilityLabel="오늘 고른 사진" />}
+            {today.photo_url && <AuthImage path={today.photo_url} style={s.photo} label="오늘 고른 사진" />}
             <Button label="오늘 결과 보기" variant="outline" onPress={() => { setLastResult(today); router.push("/result"); }} />
           </>
         ) : (
@@ -74,7 +75,7 @@ export default function Manager() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {items.filter((c) => c.photo_url).slice(0, 10).map((c) => (
                 <View key={c.id} style={{ gap: 4 }}>
-                  <Image source={photoSource(c.photo_url!)} style={s.mini} accessibilityLabel={`${c.date} 사진`} />
+                  <AuthImage path={c.photo_url!} style={s.mini} label={`${c.date} 사진`} />
                   <Text style={s.date}>{c.date.slice(5).replace("-", ".")}</Text>
                 </View>
               ))}

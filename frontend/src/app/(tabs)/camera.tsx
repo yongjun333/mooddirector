@@ -4,11 +4,12 @@
 import * as ImagePicker from "expo-image-picker";
 import { router } from "expo-router";
 import { useState } from "react";
-import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ApiError, createCheckin, type Shot } from "@/lib/api";
 import { setLastResult } from "@/lib/lastResult";
+import { isWeb, notify } from "@/lib/platform";
 import { colors, space } from "@/lib/theme";
 import { Bubble, Button, Label } from "@/lib/ui";
 
@@ -21,10 +22,12 @@ export default function Camera() {
   const left = MAX_SHOTS - shots.length;
 
   async function takePhoto() {
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert("카메라 권한이 필요해", "설정에서 나엔터의 카메라 접근을 켜줘.");
-      return;
+    if (!isWeb) {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        notify("카메라 권한이 필요해", "설정에서 나엔터의 카메라 접근을 켜줘.");
+        return;
+      }
     }
     const r = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.9 });
     if (!r.canceled) setShots((prev) => [...prev, ...r.assets].slice(0, MAX_SHOTS));
@@ -52,7 +55,7 @@ export default function Camera() {
           : e.status === 429 ? "오늘은 여기까지 보낼 수 있어. 내일 다시 해보자."
           : "사진을 처리하지 못했어. 다시 보내줄래?"
         : "사진을 처리하지 못했어. 다시 보내줄래?";
-      Alert.alert("잠깐", msg);
+      notify("잠깐", msg);
     } finally {
       setBusy(false);
     }

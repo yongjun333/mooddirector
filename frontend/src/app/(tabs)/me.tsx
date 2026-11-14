@@ -1,10 +1,11 @@
 // 나: concept book (or the invitation to the casting meeting), account.
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { deleteAccount, getConceptBook, type ConceptBook } from "@/lib/api";
+import { confirmAction } from "@/lib/platform";
 import { useSession } from "@/lib/session";
 import { colors, space, STAGE_LABEL } from "@/lib/theme";
 import { Button, Card, Label } from "@/lib/ui";
@@ -24,10 +25,10 @@ export default function Me() {
   const stageIdx = Math.max(0, STAGES.indexOf(me?.stage ?? "trainee"));
 
   function confirmDelete() {
-    Alert.alert("탈퇴할까요?", "사진, 콘셉트북, 기록이 바로 모두 삭제돼요. 되돌릴 수 없어요.", [
-      { text: "취소", style: "cancel" },
-      { text: "탈퇴", style: "destructive", onPress: async () => { await deleteAccount(); await logout(); } },
-    ]);
+    confirmAction("탈퇴할까요?", "사진, 콘셉트북, 기록이 바로 모두 삭제돼요. 되돌릴 수 없어요.", "탈퇴", async () => {
+      await deleteAccount();
+      await logout();
+    });
   }
 
   return (

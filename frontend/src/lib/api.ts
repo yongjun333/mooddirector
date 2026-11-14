@@ -1,21 +1,40 @@
 // Talks to the 나엔터 backend. Every call except login carries our access token.
 import * as SecureStore from "expo-secure-store";
 
-export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+import { isWeb } from "./platform";
+
+// The web build is served by the backend itself, so it talks to its own origin unless told otherwise.
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? (isWeb ? "" : "http://localhost:8000")).replace(/\/$/, "");
 const TOKEN_KEY = "naent.token";
 
 let token: string | null = null;
 let onLoggedOut: (() => void) | null = null;
 
+// SecureStore has no web version; the browser build keeps the token in localStorage (wrapped: it can throw).
+const store = {
+  get: async (): Promise<string | null> => {
+    if (!isWeb) return SecureStore.getItemAsync(TOKEN_KEY);
+    try { return window.localStorage.getItem(TOKEN_KEY); } catch { return null; }
+  },
+  set: async (v: string) => {
+    if (!isWeb) return SecureStore.setItemAsync(TOKEN_KEY, v);
+    try { window.localStorage.setItem(TOKEN_KEY, v); } catch { /* private mode: stays logged in for this tab only */ }
+  },
+  remove: async () => {
+    if (!isWeb) return SecureStore.deleteItemAsync(TOKEN_KEY);
+    try { window.localStorage.removeItem(TOKEN_KEY); } catch { /* nothing stored */ }
+  },
+};
+
 export async function loadToken(): Promise<string | null> {
-  token = await SecureStore.getItemAsync(TOKEN_KEY);
+  token = token ?? (await store.get());
   return token;
 }
 
 export async function saveToken(t: string | null): Promise<void> {
   token = t;
-  if (t) await SecureStore.setItemAsync(TOKEN_KEY, t);
-  else await SecureStore.deleteItemAsync(TOKEN_KEY);
+  if (t) await store.set(t);
+  else await store.remove();
 }
 
 export function setLoggedOutHandler(fn: () => void) {
@@ -116,12 +135,19 @@ export const listCheckins = () => request<{ checkins: Checkin[]; streak: number 
 
 export type Shot = { uri: string; mimeType?: string | null; fileName?: string | null };
 
-export function createCheckin(shots: Shot[], goal: string): Promise<Checkin> {
+export async function createCheckin(shots: Shot[], goal: string): Promise<Checkin> {
   const fd = new FormData();
-  shots.forEach((s, i) => {
-    // React Native's FormData takes a { uri, name, type } object for files.
-    fd.append("files", { uri: s.uri, name: s.fileName ?? `shot${i + 1}.jpg`, type: s.mimeType ?? "image/jpeg" } as unknown as Blob);
-  });
+  for (const [i, s] of shots.entries()) {
+    const name = s.fileName ?? `shot${i + 1}.jpg`;
+    const type = s.mimeType ?? "image/jpeg";
+    if (isWeb) {
+      // In the browser the picked file is a blob: URL; send the real bytes.
+      fd.append("files", await (await fetch(s.uri)).blob(), name);
+    } else {
+      // React Native's FormData takes a { uri, name, type } object for files.
+      fd.append("files", { uri: s.uri, name, type } as unknown as Blob);
+    }
+  }
   fd.append("goal", goal);
   return request<Checkin>("/v1/me/checkins", { method: "POST", body: fd });
 }
@@ -138,3 +164,10 @@ export async function getConceptBook(): Promise<ConceptBook | null> {
 export const deleteAccount = () => request<null>("/v1/me", { method: "DELETE" });
 
 export const photoSource = (path: string) => ({ uri: API_URL + path, headers: authHeaders() });
+
+/** Web images cannot send our auth header, so fetch the photo and hand the <Image> a local blob: URL. */
+export async function photoBlobUrl(path: string): Promise<string> {
+  const r = await fetch(API_URL + path, { headers: authHeaders() });
+  if (!r.ok) throw new ApiError(r.status, null);
+  return URL.createObjectURL(await r.blob());
+}

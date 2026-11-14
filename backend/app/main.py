@@ -94,6 +94,25 @@ def index() -> FileResponse:
                         headers={"Cache-Control": "no-cache"})
 
 
+_WEB_APP = os.path.join(os.path.dirname(__file__), "static", "app")
+
+
+@app.get("/app", include_in_schema=False)
+@app.get("/app/{path:path}", include_in_schema=False)
+def web_app(path: str = "") -> FileResponse:
+    """The Expo app's web build (frontend: npm run build:web), so it can be tried in a phone browser.
+    Real files are served as they are; any other path is a screen route and gets the single-page index."""
+    root = os.path.realpath(_WEB_APP)
+    target = os.path.realpath(os.path.join(root, path))
+    if path and target.startswith(root + os.sep) and os.path.isfile(target):
+        cache = "public, max-age=31536000, immutable" if "/_expo/static/" in "/" + path else "no-cache"
+        return FileResponse(target, headers={"Cache-Control": cache})
+    index = os.path.join(root, "index.html")
+    if not os.path.isfile(index):
+        raise HTTPException(status_code=404, detail="web app is not built")
+    return FileResponse(index, headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/health")
 def health() -> dict:
     key = os.environ.get("ANTHROPIC_API_KEY", "")
