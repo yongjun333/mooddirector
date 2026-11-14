@@ -15,6 +15,7 @@ function Root() {
   }
   const signedIn = !!me;
   const adult = !!me?.age_verified;
+  const hasBook = !!me?.has_conceptbook;
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: "#FFFFFF" } }}>
       <Stack.Protected guard={!signedIn}>
@@ -23,7 +24,10 @@ function Root() {
       <Stack.Protected guard={signedIn && !adult}>
         <Stack.Screen name="age" />
       </Stack.Protected>
-      <Stack.Protected guard={signedIn && adult}>
+      <Stack.Protected guard={signedIn && adult && !hasBook}>
+        <Stack.Screen name="casting" />
+      </Stack.Protected>
+      <Stack.Protected guard={signedIn && adult && hasBook}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="result" options={{ presentation: "modal" }} />
       </Stack.Protected>
