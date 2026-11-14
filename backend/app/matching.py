@@ -17,7 +17,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from .concepts import BEAUTIES, GENRES, GROWTH, MOODS
+from .concepts import ABILITIES, ABILITY_ANSWERS, BEAUTIES, GENRES, GROWTH, MOODS
 
 Temperature = Literal["cold", "neutral", "warm"]
 Level = Literal["low", "mid", "high"]
@@ -56,6 +56,16 @@ class Interview(BaseModel):
     topics: list[str] = Field(default_factory=list, max_length=3)
     let_manager_decide: bool = False                   # "모르겠어요, 정해주세요"
     growth: str = "none"                               # 성장 목표 (체형·자세), kept so the concept book can be written after a restart
+    abilities: dict[str, str] = Field(default_factory=dict)   # 할 수 있는 것: ability id -> can | try | cant
+    motivation: str = Field("", max_length=120)        # 왜 시작하는지, the manager brings it back later
+
+    @field_validator("abilities")
+    @classmethod
+    def _known_abilities(cls, v: dict) -> dict:
+        bad = [k for k, a in v.items() if k not in ABILITIES or a not in ABILITY_ANSWERS]
+        if bad:
+            raise ValueError(f"unknown abilities or answers {bad}")
+        return v
 
     @field_validator("growth")
     @classmethod
@@ -97,6 +107,23 @@ def has_gap(iv: Interview) -> bool:
     return abs(TEMP_VALUE[iv.first_impression] - TEMP_VALUE[iv.after_close]) >= 2   # cold one way, warm the other
 
 
+def cant(iv: Interview) -> list[str]:
+    return [k for k, a in iv.abilities.items() if a == "cant"]
+
+
+def ability_penalty(mood_id: str, iv: Interview) -> float:
+    return sum(ABILITIES[k].penalty.get(mood_id, 0.0) for k in cant(iv))
+
+
+def adaptations(iv: Interview) -> dict:
+    """What the manager works around (cant) and what it practises with small missions (try)."""
+    return {
+        "adapt": [ABILITIES[k].adapt for k in cant(iv) if ABILITIES[k].adapt],
+        "practice": [ABILITIES[k].label for k, a in iv.abilities.items() if a == "try"],
+        "hard_lines": [k for k in cant(iv) if ABILITIES[k].hard],
+    }
+
+
 def score_moods(inp: MatchInput) -> list[dict]:
     iv = inp.interview
     fit_pos, want_pos = fit_position(inp.impression), want_position(iv)
@@ -107,9 +134,11 @@ def score_moods(inp: MatchInput) -> list[dict]:
         w_past = 0.0
     total_w = w_fit + w_want + w_past
     w_fit, w_want, w_past = w_fit / total_w, w_want / total_w, w_past / total_w
+    # Refusals remove moods, but never below three: then the refused ones come back with a heavy penalty.
+    refused = set(iv.refuse_moods) if len(MOODS) - len(set(iv.refuse_moods) & set(MOODS)) >= 3 else set()
     rows = []
     for m in MOODS.values():
-        if m.id in iv.refuse_moods:
+        if m.id in refused:
             continue
         fit = closeness(fit_pos, m.position)
         want = closeness(want_pos, m.position) if want_pos else 0.0
@@ -117,6 +146,9 @@ def score_moods(inp: MatchInput) -> list[dict]:
         total = w_fit * fit + w_want * want + w_past * past
         if m.id == "gap" and has_gap(iv):
             total += GAP_BONUS
+        total -= ability_penalty(m.id, iv)
+        if m.id in iv.refuse_moods and m.id not in refused:
+            total -= 0.5
         rows.append({"mood": m.id, "fit": round(fit, 3), "want": round(want, 3), "past": round(past, 3),
                      "total": round(total, 3)})
     return sorted(rows, key=lambda r: (-r["total"], r["mood"]))
@@ -127,9 +159,10 @@ def pick_beauty(mood_id: str, iv: Interview) -> tuple[str, str]:
     level = "quick" if iv.minutes_per_day < 10 or not iv.makeup_experience else "full"
     if not iv.wants_makeup:
         return "groom", level
+    avoid = set(iv.refuse_beauties) | {b for k in cant(iv) for b in ABILITIES[k].avoid_beauties}
     beauty = MOODS[mood_id].default_beauty
-    if beauty in iv.refuse_beauties or beauty == "groom":
-        beauty = next((b for b in BEAUTIES.values() if b.makeup and b.id not in iv.refuse_beauties), BEAUTIES["groom"]).id
+    if beauty in avoid or beauty == "groom":
+        beauty = next((b for b in BEAUTIES.values() if b.makeup and b.id not in avoid), BEAUTIES["groom"]).id
     return beauty, level
 
 
@@ -171,4 +204,4 @@ def match(inp: MatchInput) -> dict:
         reason = _reason(kind if kind != "next" else "recommended", r, inp)
         out.append({"kind": kind, "mood": m.id, "genre": genre, "beauty": beauty, "beauty_level": level,
                     "scores": r, "reason": reason})
-    return {"candidates": out, "test_first": iv.let_manager_decide}
+    return {"candidates": out, "test_first": iv.let_manager_decide, **adaptations(iv)}

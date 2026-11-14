@@ -98,9 +98,51 @@ def test_refused_moods_never_appear():
     assert not {"calm", "deep"} & {c["mood"] for c in out["candidates"]}
 
 
-def test_all_refused_is_an_error():
+def test_refusing_everything_still_gives_three_candidates():
+    out = match(MatchInput(impression=imp(), interview=Interview(refuse_moods=list(MOODS))))
+    assert len(out["candidates"]) == 3
+
+
+def test_cant_everything_still_gives_three_candidates_and_a_way_to_start():
+    from app.concepts import ABILITIES
+    iv = Interview(abilities={k: "cant" for k in ABILITIES})
+    out = match(MatchInput(impression=imp(), interview=iv))
+    assert len(out["candidates"]) == 3
+    assert "말 없는 포맷부터: 자막과 음악으로" in out["adapt"] and out["hard_lines"] == ["revealing"]
+    assert all(c["beauty"] not in ("mood", "defined") for c in out["candidates"])
+
+
+def test_can_everything_changes_nothing():
+    from app.concepts import ABILITIES
+    base = match(MatchInput(impression=imp(), interview=Interview(ab=ab(temp=1, energy=1))))
+    allcan = match(MatchInput(impression=imp(), interview=Interview(ab=ab(temp=1, energy=1),
+                                                                    abilities={k: "can" for k in ABILITIES})))
+    assert [c["mood"] for c in base["candidates"]] == [c["mood"] for c in allcan["candidates"]]
+    assert allcan["adapt"] == [] and allcan["practice"] == []
+
+
+def test_cant_be_cute_pushes_lovely_down_and_try_becomes_practice():
+    warm_lively = Interview(ab=ab(temp=1, energy=1))
+    rows = {r["mood"]: r["total"] for r in score_moods(MatchInput(impression=imp("warm", "high", "high"), interview=warm_lively))}
+    iv = Interview(ab=ab(temp=1, energy=1), abilities={"cute": "cant", "talk": "try"})
+    rows2 = {r["mood"]: r["total"] for r in score_moods(MatchInput(impression=imp("warm", "high", "high"), interview=iv))}
+    assert rows2["lovely"] < rows["lovely"] and rows2["calm"] == rows["calm"]
+    assert match(MatchInput(impression=imp(), interview=iv))["practice"] == ["카메라 보고 말하기"]
+
+
+def test_unknown_ability_is_rejected():
     with pytest.raises(ValueError):
-        match(MatchInput(impression=imp(), interview=Interview(refuse_moods=list(MOODS))))
+        Interview(abilities={"fly": "can"})
+    with pytest.raises(ValueError):
+        Interview(abilities={"talk": "maybe"})
+
+
+def test_every_mood_has_a_growth_hint_without_numbers():
+    from app.concepts import GROWTH, GROWTH_HINT
+    assert set(GROWTH_HINT) == set(MOODS)
+    for g, line in GROWTH_HINT.values():
+        assert g in GROWTH and g != "none" and not re.search(r"\d", line)
+        assert not re.search(r"살\s*(을\s*)?빼|살이\s*빠|다이어트|체중|몸무게|감량", line)   # "살아"(lives) is fine
 
 
 def test_gap_answers_boost_the_gap_mood():

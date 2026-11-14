@@ -137,6 +137,53 @@ BEAUTIES: dict[str, Beauty] = {b.id: b for b in (
 )}
 
 
+# 할 수 있는 것 체크리스트 (2026-11-14). The interview asks what a person can do right now, not who they are.
+# Each item answers can / try / cant:
+#   can  - nothing changes
+#   try  - nothing changes in the candidates; the manager turns it into small practice missions later
+#   cant - a soft penalty on the moods that lean on it (never removes a mood, so three candidates always come out),
+#          beauty directions to avoid, and how the formats adapt so the person can still start today.
+# hard=True items are a line the person drew: styling never goes there, whatever the concept.
+@dataclass(frozen=True)
+class Ability:
+    id: str
+    label: str
+    penalty: dict = field(default_factory=dict)        # mood id -> points taken off the 0..1 total when "cant"
+    avoid_beauties: tuple[str, ...] = ()
+    adapt: str = ""                                    # how formats change when "cant"
+    hard: bool = False
+
+
+ABILITY_PENALTY = 0.12
+ABILITIES: dict[str, Ability] = {a.id: a for a in (
+    Ability("talk", "카메라 보고 말하기",
+            {m: ABILITY_PENALTY for m in ("warm", "fresh", "lovely", "free")}, adapt="말 없는 포맷부터: 자막과 음악으로"),
+    Ability("face", "얼굴이 다 나오게 찍기", adapt="얼굴 일부, 뒷모습, 거울 컷부터"),
+    Ability("smile", "크게 웃기, 장난스러운 표정",
+            {"fresh": ABILITY_PENALTY, "lovely": ABILITY_PENALTY, "free": 0.08, "gap": 0.05}, adapt="잔잔한 표정 컷 위주로"),
+    Ability("cute", "귀여운 말투, 애교", {"lovely": 0.2}, adapt="애교 없는 말투로"),
+    Ability("cool", "도도한 표정, 센 분위기", {"chic": 0.2, "deep": ABILITY_PENALTY, "free": 0.05}, adapt="부드러운 표정으로"),
+    Ability("outside", "밖에서, 사람 있는 곳에서 찍기", adapt="집과 실내 위주로"),
+    Ability("fullbody", "전신 찍기 (삼각대나 찍어줄 사람)", adapt="상반신과 거울 셀카 위주로"),
+    Ability("strong_makeup", "진한 메이크업", avoid_beauties=("mood", "defined"), adapt="가벼운 메이크업으로"),
+    Ability("revealing", "몸이 드러나는 옷", adapt="노출 없는 스타일링만", hard=True),
+)}
+ABILITY_ANSWERS = ("can", "try", "cant")
+
+# 성장 목표는 인터뷰에서 묻지 않고, 고른 분위기에서 자연스럽게 제안한다 (2026-11-14). Mostly posture: it helps every
+# concept and does not read as "lose weight". The person can still pick another direction or decline.
+GROWTH_HINT: dict[str, tuple[str, str]] = {
+    "calm": ("posture", "차분함은 자세에서 나와. 목이랑 어깨 라인만 잡아도 사진이 달라져."),
+    "warm": ("posture", "편안해 보이는 건 힘 뺀 자세 덕분이야. 굽은 어깨만 펴도 따뜻함이 더 살아."),
+    "chic": ("posture", "도도함은 자세가 반이야. 턱 각도랑 어깨 라인을 같이 잡아보자."),
+    "fresh": ("posture", "청량은 가볍게 움직이는 컷이 많아. 걸음걸이랑 자세를 가볍게 다듬어보자."),
+    "lovely": ("posture", "사랑스러움은 동작이 부드러워야 살아. 어깨 힘 빼는 자세부터 잡아보자."),
+    "deep": ("posture", "깊은 무드는 멈춘 컷이 길어서 자세가 그대로 보여. 서 있는 자세부터 잡자."),
+    "free": ("muscle", "자유분방은 움직임이 큰 컷이 많아. 체력이랑 몸 쓰는 걸 같이 키워보자."),
+    "gap": ("posture", "차가운 기본 컷은 자세가 만들어. 반전 컷 표정은 내가 잡아줄게."),
+}
+
+
 def library() -> dict:
     """The whole library as plain data, for the app."""
     return {
@@ -144,6 +191,9 @@ def library() -> dict:
         "moods": [asdict(m) for m in MOODS.values()],
         "genres": [asdict(g) for g in GENRES.values()],
         "beauties": [asdict(b) for b in BEAUTIES.values()],
+        "abilities": [{"id": a.id, "label": a.label, "hard": a.hard} for a in ABILITIES.values()],
+        "growth": [{"id": k, "label": v["label"]} for k, v in GROWTH.items()],
+        "growth_hint": {m: {"growth": g, "line": line} for m, (g, line) in GROWTH_HINT.items()},
     }
 
 
