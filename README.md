@@ -1,4 +1,34 @@
-# Mood Director — backend (phase 1 slice)
+# Mood Director
+
+대충 찍은 여러 장의 사진에서 **가장 잘 나온 컷을 고르고, 피드용으로 자동 보정**해 주는 서비스의 백엔드입니다.
+
+## 무엇을 하나
+
+- **보정**: 화이트밸런스, 노출, 피부톤을 맞추고 4:5 비율로 자릅니다. 피부 영역만 골라서 보정하기 때문에 눈, 눈썹, 입술, 머리카락은 건드리지 않습니다.
+- **베스트 컷 선별**: 선명도, 눈 감김, 얼굴 크기와 잘림, 노출을 기준으로 판정합니다. 탈락한 컷에는 "다시 찍기" 사유를 알려 줍니다.
+- **캐러셀 구성**: 표지를 정하고, 비슷한 컷을 제거한 뒤, 세트 전체의 색과 밝기를 통일합니다.
+- **AI 피드백**: Claude API(비전)로 사진에 대한 코멘트를 만듭니다.
+
+## 기술
+
+| 영역 | 사용 기술 |
+|---|---|
+| API | Python, FastAPI |
+| 이미지 처리 | OpenCV, NumPy, scikit-image, MediaPipe 얼굴 모델(TFLite) |
+| 데이터 | SQLAlchemy (기본 SQLite, PostgreSQL 전환 가능) |
+| 인증·보관 | JWT, 원본 30일 후 자동 삭제, 계정 삭제 시 전체 삭제 |
+| 테스트 | pytest, 테스트 함수 159개 |
+| 개발 방식 | Claude Code로 구현, 기능 기획·기준값 조정·검수는 직접 |
+
+## 기준값을 정한 과정 (예시)
+
+- 눈 감김은 절대값만으로는 구분할 수 없었습니다. 감은 눈과 안경 쓴 뜬 눈의 수치가 겹쳤기 때문입니다. 그래서 **같은 세트에서 가장 많이 뜬 컷 대비 75% 미만**이면 깜빡임으로 처리했습니다.
+- 선명도는 장면에 따라 달라집니다. 흰 벽이나 매끈한 피부 셀카는 실제보다 흐린 수치가 나왔습니다. 그래서 얼굴 영역 선명도를 따로 측정해 보완했습니다.
+
+---
+
+# 개발 문서
+
 
 대충 찍은 사진을 피드용(4:5 JPEG)으로 바꿔주는 보정 엔진과 업로드 API.
 
@@ -9,7 +39,7 @@
 - `backend/app/carousel.py` — 캐러셀: 표지 선정, 비슷한 컷 제거(다양성), 가로·세로 프레이밍 교차 순서, 세트 단위 색·밝기 통일
 - `backend/app/db.py`, `checkins.py`, `storage.py`, `feedback.py` — 사용자·체크인·사진·피드백 저장(SQLAlchemy, 기본 SQLite / `DATABASE_URL`로 Postgres), 일일 체크인 흐름과 연속 일수, 비전 모델 피드백
 - `backend/app/main.py` — FastAPI (`POST /v1/retouch`, `POST /v1/pick`, `POST /v1/carousel`, `GET /health`)
-- `backend/tests/` — 단위·API 테스트 79개
+- `backend/tests/` — 단위·API 테스트 (테스트 함수 159개)
 - `backend/make_samples.py`, `backend/compare.py` — 샘플 생성, 전후 비교 이미지(`out/`)
 
 ## 실행
